@@ -19,6 +19,7 @@ import {
   TokenKeeper,
 } from "./src/auth.mjs"
 import { exchangeToken, fetchPricingStatus, isAuthFailure } from "./src/http.mjs"
+import { launchBrowserSession, waitForBrowserLogin } from "./src/browser.mjs"
 import { buildModelRow, staticModels } from "./src/pure.mjs"
 import { optionsFromStatus, rememberOptions } from "./src/catalog.mjs"
 import { readUsage } from "./src/usage.mjs"
@@ -26,9 +27,56 @@ import { ICON, NPM } from "./src/identity.mjs"
 
 const REFRESH_LEAD_MS = 5 * 60_000
 
-function buildAuthMethods(site, { overrides, log }) {
+function buildAuthMethods(site, { overrides, log, browserDeps }) {
   const s = resolveSite(site, overrides)
   const methods = []
+
+  // ① 浏览器一键登录（支持 Google / Apple / 邮箱 / 手机，无需手动复制 Cookie）
+  methods.push({
+    type: "oauth",
+    label: `浏览器一键登录（${s.short} ${s.host}）`,
+    async authorize(_inputs, { signal } = {}) {
+      const launch = browserDeps?.launchBrowserSession ?? launchBrowserSession
+      const waitLogin = browserDeps?.waitForBrowserLogin ?? waitForBrowserLogin
+      let session = null
+      let launchError = ""
+      try {
+        session = await launch(s, { overrides })
+      } catch (error) {
+        launchError = String(error?.message ?? error)
+      }
+      return {
+        // url 留空：避免 magpie 再用默认浏览器多开一个无 CDP 的标签页
+        url: "",
+        instructions: launchError
+          ? `${launchError}\n请改用下方的「验证码登录」或「粘贴 Cookie 登录」。`
+          : `已在弹出的独立浏览器窗口打开 ${s.webBase}/login，完成登录（${s.key === "global" ? "Google / Apple / 邮箱均可" : "手机号登录"}）后窗口会自动关闭并完成授权。`,
+        method: "auto",
+        opened: Boolean(session),
+        async callback(_code, { signal: callbackSignal } = {}) {
+          if (!session) return { type: "failed", error: launchError || "无法启动浏览器" }
+          try {
+            const account = await waitLogin({
+              site: s,
+              overrides,
+              port: session.port,
+              isActive: session.isActive,
+              getSpawnError: session.getSpawnError,
+              signal: callbackSignal ?? signal,
+            })
+            log(`浏览器登录成功：${account.accountId}`)
+            return { type: "success", ...account }
+          } catch (error) {
+            const reason = String(error?.message ?? error)
+            log(`浏览器登录失败：${reason}`, "warning")
+            return { type: "failed", error: reason }
+          } finally {
+            await session.close()
+          }
+        },
+      }
+    },
+  })
 
   if (s.loginMethod === "phone") {
     methods.push({
@@ -218,7 +266,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
       icon: ICON,
       maxConcurrency: 2,
       refreshLead: REFRESH_LEAD_MS,
-      methods: buildAuthMethods(s, { overrides: options?.overrides, log }),
+      methods: buildAuthMethods(s, { overrides: options?.overrides, log, browserDeps: options?.browserDeps }),
 
       async refresh(auth) {
         if (!auth?.refresh) return undefined

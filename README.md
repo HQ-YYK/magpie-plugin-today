@@ -6,13 +6,14 @@
 
 | Provider ID | 站点 | API / Auth 域名 | 登录方式 |
 | --- | --- | --- | --- |
-| `today` | Today AI 国内站（`todayai.cn`） | `api.todayai.cn` / `auth.todayai.cn` | 手机号短信验证码、粘贴 Cookie / Bearer |
-| `today-global` | Today AI 国际站（`today.ai`） | `api.today.ai` / `auth.today.ai` | 邮箱验证码（Email OTP）、粘贴 Cookie / Bearer（支持 Google / Apple 网页登录后提取） |
+| `today` | Today AI 国内站（`todayai.cn`） | `api.todayai.cn` / `auth.todayai.cn` | **浏览器一键登录**、手机号短信验证码、粘贴 Cookie / Bearer |
+| `today-global` | Today AI 国际站（`today.ai`） | `api.today.ai` / `auth.today.ai` | **浏览器一键登录**（支持 Google / Apple / 邮箱）、邮箱验证码（Email OTP）、粘贴 Cookie / Bearer |
 
 ## 与现有方案的区别
 
 相比社区汇总包 `magpie-providers-hub` 里的 `hub-today` / `hub-today-intl`（仅支持粘贴 Cookie、共享主会话、国际站未实现邮箱验证码、不支持图片附件），本独立插件提供：
 
+- **双端浏览器一键登录**：调用本机 Chrome / Edge 独立临时窗口完成官方登录，通过 CDP `Storage.getCookies` 自动提取 HttpOnly 会话 Cookie（国际站可直接点 Google / Apple 登录，无需手抠 Cookie），完成后自动关闭窗口并清理临时目录（可用 `TODAY_BROWSER` 指定浏览器路径）；
 - **双端原生验证码登录**：国内站支持手机号短信验证码（`code` 字段）；国际站支持邮箱验证码（`email-otp`，`otp` 字段），同时两端均支持 Cookie 自动续期与 Bearer；
 - **按会话任务隔离（默认开启）**：每个 magpie session 映射独立的 Today task conversation，避免污染主会话（可用 `isolation: "main"` 关闭）；
 - **图片附件上传**：自动上传 `image_url`（data URL / http(s)）至 `/v1/files` 并写入 canonical `uploadedFile`；

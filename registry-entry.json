@@ -6,7 +6,7 @@
     "today-global"
   ],
   "summary": {
-    "en": "Today AI dual-site provider plugin for magpie and OpenCode: China (todayai.cn, provider 'today', phone SMS OTP or cookie) and International (today.ai, provider 'today-global', email OTP or cookie). Unlike magpie-providers-hub's cookie-only main-chat adapter, this standalone plugin adds CN phone OTP and international email OTP sign-in, per-session task isolation, image attachments, live per-account model tiers, and quota breakdown reporting (shares the same account quota pool).",
-    "zh": "Today AI 双端独立插件（支持国内站 todayai.cn 对应 provider `today` 与国际站 today.ai 对应 provider `today-global`）：国内站支持手机号验证码与 Cookie/Bearer，国际站支持邮箱验证码与 Cookie/Bearer；相对 magpie-providers-hub 的纯 Cookie 主会话适配，补充了双端验证码登录、每会话独立任务隔离、图片附件上传、按账号实时拉取模型档位及额度拆分展示（与 hub-today / hub-today-intl 共用同一账号额度池）。"
+    "en": "Today AI dual-site provider plugin for magpie and OpenCode: China (todayai.cn, provider 'today') and International (today.ai, provider 'today-global'). Unlike magpie-providers-hub's cookie-only main-chat adapter, this standalone plugin adds Chrome/Edge one-click browser sign-in (supporting Google/Apple/email/phone), CN phone OTP and international email OTP sign-in, per-session task isolation, image attachments, live per-account model tiers, and quota breakdown reporting (shares the same account quota pool).",
+    "zh": "Today AI 双端独立插件（支持国内站 todayai.cn 对应 provider `today` 与国际站 today.ai 对应 provider `today-global`）：支持 Chrome/Edge 浏览器一键登录（Google / Apple / 邮箱 / 手机自动提取 HttpOnly Cookie）、国内站手机号验证码、国际站邮箱验证码与 Cookie/Bearer；相对 magpie-providers-hub 的纯 Cookie 主会话适配，补充了浏览器一键登录、双端验证码、每会话独立任务隔离、图片附件上传、按账号实时拉取模型档位及额度拆分展示（与 hub-today / hub-today-intl 共用同一账号额度池）。"
   }
 }

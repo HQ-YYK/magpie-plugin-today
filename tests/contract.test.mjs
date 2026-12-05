@@ -75,11 +75,12 @@ test("双端 config 各自声明 today 与 today-global，不互相覆盖", asyn
   assert.ok(cfg.provider["today-global"].models.today)
 })
 
-test("国内站登录方式：手机号验证码 + Cookie/Bearer（均不弹浏览器）", async () => {
-  assert.equal(cnPlugin.auth.methods.length, 2)
-  assert.ok(cnPlugin.auth.methods[0].prompts.some((p) => p.key === "phone"))
+test("国内站登录方式：浏览器一键登录 + 手机号验证码 + Cookie/Bearer（均不弹默认浏览器重复开页）", async () => {
+  assert.equal(cnPlugin.auth.methods.length, 3)
+  assert.match(cnPlugin.auth.methods[0].label, /浏览器/)
+  assert.ok(cnPlugin.auth.methods[1].prompts.some((p) => p.key === "phone"))
 
-  const phoneFlow = await cnPlugin.auth.methods[0].authorize({ phone: TEST_PHONE })
+  const phoneFlow = await cnPlugin.auth.methods[1].authorize({ phone: TEST_PHONE })
   assert.equal(phoneFlow.url, "")
   assert.match(phoneFlow.instructions, /\+8613800000000/)
   const ok = await phoneFlow.callback("123456")
@@ -93,11 +94,12 @@ test("国内站登录方式：手机号验证码 + Cookie/Bearer（均不弹浏�
   assert.match(bad.error, /INVALID_OTP/)
 })
 
-test("国际站登录方式：邮箱验证码（otp 字段）+ Cookie/Bearer（支持 __Secure- 前缀）", async () => {
-  assert.equal(globalPlugin.auth.methods.length, 2)
-  assert.ok(globalPlugin.auth.methods[0].prompts.some((p) => p.key === "email"))
+test("国际站登录方式：浏览器一键登录 + 邮箱验证码（otp 字段）+ Cookie/Bearer（支持 __Secure- 前缀）", async () => {
+  assert.equal(globalPlugin.auth.methods.length, 3)
+  assert.match(globalPlugin.auth.methods[0].label, /浏览器/)
+  assert.ok(globalPlugin.auth.methods[1].prompts.some((p) => p.key === "email"))
 
-  const emailFlow = await globalPlugin.auth.methods[0].authorize({ email: TEST_EMAIL })
+  const emailFlow = await globalPlugin.auth.methods[1].authorize({ email: TEST_EMAIL })
   assert.equal(emailFlow.url, "")
   assert.match(emailFlow.instructions, /user@example\.com/)
   assert.deepEqual(globalMock.state.sentEmailOtps, [TEST_EMAIL])
@@ -116,13 +118,13 @@ test("国际站登录方式：邮箱验证码（otp 字段）+ Cookie/Bearer（�
 })
 
 test("双端 refresh 合并语义（只返回 access / expires）", async () => {
-  const cnFlow = await cnPlugin.auth.methods[1].authorize()
+  const cnFlow = await cnPlugin.auth.methods[2].authorize()
   const cnAccount = await cnFlow.callback("better-auth.session_token=mock_cn_session")
   const cnRenewed = await cnPlugin.auth.refresh(cnAccount)
   assert.equal(cnRenewed.access, "mock-jwt-cn")
   assert.equal(cnRenewed.refresh, undefined)
 
-  const glFlow = await globalPlugin.auth.methods[1].authorize()
+  const glFlow = await globalPlugin.auth.methods[2].authorize()
   const glAccount = await glFlow.callback("__Secure-better-auth.session_token=mock_global_session")
   const glRenewed = await globalPlugin.auth.refresh(glAccount)
   assert.equal(glRenewed.access, "mock-jwt-global")
@@ -130,8 +132,8 @@ test("双端 refresh 合并语义（只返回 access / expires）", async () => 
 })
 
 test("双端 provider.models 与 auth.usage 各自返回对应站点数据", async () => {
-  const cnAccount = await (await cnPlugin.auth.methods[1].authorize()).callback("better-auth.session_token=mock_cn_session")
-  const glAccount = await (await globalPlugin.auth.methods[1].authorize()).callback(
+  const cnAccount = await (await cnPlugin.auth.methods[2].authorize()).callback("better-auth.session_token=mock_cn_session")
+  const glAccount = await (await globalPlugin.auth.methods[2].authorize()).callback(
     "__Secure-better-auth.session_token=mock_global_session",
   )
 

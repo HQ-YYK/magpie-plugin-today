@@ -48,8 +48,8 @@ test("双端独立 WS 对话：国内站与国际站并发不串台", async () =
   const cnPlugin = await createTodayPlugin(SITES.cn, {}, { overrides: cnMock.overrides })
   const glPlugin = await createTodayPlugin(SITES.global, {}, { overrides: globalMock.overrides })
 
-  const cnAcct = await (await cnPlugin.auth.methods[1].authorize()).callback("better-auth.session_token=mock_cn_session")
-  const glAcct = await (await glPlugin.auth.methods[1].authorize()).callback(
+  const cnAcct = await (await cnPlugin.auth.methods[2].authorize()).callback("better-auth.session_token=mock_cn_session")
+  const glAcct = await (await glPlugin.auth.methods[2].authorize()).callback(
     "__Secure-better-auth.session_token=mock_global_session",
   )
 

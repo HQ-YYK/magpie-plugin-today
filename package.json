@@ -1,7 +1,7 @@
 {
   "name": "magpie-plugin-today",
-  "version": "0.1.0",
-  "description": "Today AI dual-site provider plugin for magpie and OpenCode: China (todayai.cn, provider 'today', phone SMS OTP / cookie) and International (today.ai, provider 'today-global', email OTP / cookie), per-session task isolation, image attachments, live model tiers and usage reporting.",
+  "version": "0.2.0",
+  "description": "Today AI dual-site provider plugin for magpie and OpenCode: China (todayai.cn, provider 'today') and International (today.ai, provider 'today-global') with Chrome/Edge one-click browser sign-in, CN phone OTP, international email OTP, cookie/bearer paste, per-session task isolation, image attachments, live model tiers and usage reporting.",
   "type": "module",
   "main": "./opencode.mjs",
   "exports": {

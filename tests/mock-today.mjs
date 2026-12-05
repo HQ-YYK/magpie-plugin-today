@@ -452,6 +452,7 @@ export async function startMockToday({
     overrides: { apiBase: base, webBase: base, authBase: base },
     async close() {
       for (const s of state.sockets) s.socket.destroy()
+      server.closeAllConnections?.()
       await new Promise((resolve) => server.close(resolve))
     },
   }
