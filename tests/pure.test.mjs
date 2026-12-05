@@ -1,0 +1,156 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+
+import {
+  attachmentsOf,
+  bodyForPrompt,
+  cookieFromSetCookies,
+  deltaOf,
+  deviceIdFor,
+  escapedBytes,
+  estimateTokens,
+  isMessageDone,
+  isReplyTo,
+  jwtExpiryMs,
+  normalizeCookieInput,
+  promptFromMessages,
+  staticModels,
+  textOfMessage,
+  truncate,
+} from "../src/pure.mjs"
+import { CLIENT_CAPABILITIES, resolveSite, SITES } from "../src/sites.mjs"
+import { optionsFromStatus } from "../src/catalog.mjs"
+
+test("双端静态兜底模型：国内站与国际站指向各自 apiBase，默认支持图片输入", () => {
+  const cn = staticModels(SITES.cn)
+  const global = staticModels(SITES.global)
+  assert.deepEqual(Object.keys(cn), ["today"])
+  assert.deepEqual(Object.keys(global), ["today"])
+  assert.equal(cn.today.api.url, "https://api.todayai.cn")
+  assert.equal(global.today.api.url, "https://api.today.ai")
+  assert.equal(cn.today.capabilities.toolcall, false)
+  assert.equal(cn.today.capabilities.input.image, true)
+  assert.equal(global.today.capabilities.attachment, true)
+
+  const noImg = staticModels(SITES.cn, { attachments: false })
+  assert.equal(noImg.today.capabilities.input.image, false)
+  assert.deepEqual(noImg.today.modalities.input, ["text"])
+})
+
+test("站点解析：国际站 /api/token 优先走 authBase，国内站优先走 webBase", () => {
+  const cn = resolveSite(SITES.cn)
+  const global = resolveSite(SITES.global)
+  assert.deepEqual(cn.tokenUrls, ["https://todayai.cn/api/token", "https://auth.todayai.cn/api/token"])
+  assert.deepEqual(global.tokenUrls, ["https://auth.today.ai/api/token", "https://today.ai/api/token"])
+})
+
+test("快照差分：前缀不变只补尾巴，变短不重发", () => {
+  assert.deepEqual(deltaOf("", "你好"), { text: "你好", total: "你好" })
+  assert.deepEqual(deltaOf("你好", "你好，世界"), { text: "，世界", total: "你好，世界" })
+  assert.deepEqual(deltaOf("你好，世界", "你好"), { text: "", total: "你好，世界" })
+  assert.deepEqual(deltaOf("abc", "abd"), { text: "", total: "abc" })
+  assert.deepEqual(deltaOf("abc", "abdef"), { text: "ef", total: "abdef" })
+})
+
+test("canonical parts 文本提取：分段拼接且过滤 thinking 与 card", () => {
+  const msg = {
+    body: {
+      parts: [
+        { messageType: "turn", content: { text: ["思", "考"], presentation: "thinking" } },
+        { messageType: "turn", content: { text: "你好", presentation: "bubble" } },
+        { messageType: "turn", content: { text: ["世界"] } },
+        { messageType: "card", content: { text: "忽略" } },
+      ],
+    },
+  }
+  assert.deepEqual(textOfMessage(msg), { answer: "你好世界", thinking: "思考" })
+})
+
+test("回复归属与完成判定", () => {
+  assert.equal(isReplyTo({ role: "assistant", originClientMessageId: "m1" }, "m1"), true)
+  assert.equal(isReplyTo({ role: "assistant", originClientMessageIds: ["m0", "m1"] }, "m1"), true)
+  assert.equal(isReplyTo({ role: "user", originClientMessageId: "m1" }, "m1"), false)
+  assert.equal(isMessageDone({ isFinal: true }), true)
+  assert.equal(isMessageDone({ state: "completed" }), true)
+  assert.equal(isMessageDone({ state: "interrupted" }), true)
+  assert.equal(isMessageDone({ state: "in_progress" }), false)
+})
+
+test("OpenAI messages 提取最后一条 user 文本与图片附件", () => {
+  const messages = [
+    { role: "system", content: "sys" },
+    { role: "user", content: "first" },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "看图" },
+        { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+        { type: "image_url", image_url: { url: "https://example.com/a.jpg" } },
+      ],
+    },
+  ]
+  assert.equal(promptFromMessages(messages), "看图")
+  const imgs = attachmentsOf(messages[2].content)
+  assert.equal(imgs.length, 2)
+  assert.equal(imgs[0].kind, "data")
+  assert.equal(imgs[1].kind, "url")
+})
+
+test("转义字节截断：留头 60% 尾 40%，切在完整码点上", () => {
+  assert.equal(escapedBytes("a\nb"), 4)
+  assert.equal(escapedBytes("中"), 3)
+  assert.equal(escapedBytes("𝄞"), 4)
+  const text = 'a中"\n'.repeat(200_000)
+  const out = truncate(text, 50_000)
+  assert.ok(escapedBytes(out) <= 50_000 + 200)
+  assert.ok(!out.includes("\uFFFD"))
+  assert.match(out, /已省略/)
+})
+
+test("Cookie 处理：支持 __Secure-better-auth.session_token 与同名覆盖", () => {
+  const jar = cookieFromSetCookies([
+    "__Secure-better-auth.session_token=old; Path=/; Secure",
+    "__Secure-better-auth.session_token=new; Path=/; Secure",
+    "gone=deleted; Path=/",
+  ])
+  assert.equal(jar, "__Secure-better-auth.session_token=new")
+  assert.equal(
+    normalizeCookieInput("Cookie: __Secure-better-auth.session_token=abc\nlang=en"),
+    "__Secure-better-auth.session_token=abc; lang=en",
+  )
+})
+
+test("JWT 过期时间、设备 ID 与 token 粗算", () => {
+  const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url")
+  const payload = Buffer.from(JSON.stringify({ exp: 1_700_000_000 })).toString("base64url")
+  assert.equal(jwtExpiryMs(`${header}.${payload}.sig`), 1_700_000_000_000)
+  assert.equal(jwtExpiryMs("bad"), null)
+  assert.match(deviceIdFor("cn:user_1"), /^web_[0-9a-f-]{36}$/)
+  assert.notEqual(deviceIdFor("cn:user_1"), deviceIdFor("global:user_1"))
+  assert.ok(estimateTokens("你好世界") > estimateTokens("abcd"))
+  assert.equal(bodyForPrompt("hi").parts[0].text, "hi")
+})
+
+test("CLIENT_CAPABILITIES 不包含 pricing.model_options.v2，避免 /v1/pricing/status 返回 options:null", () => {
+  assert.equal(CLIENT_CAPABILITIES.includes("pricing.model_options.v2"), false)
+})
+
+test("optionsFromStatus 兼容 options:null 但存在 selectedOptionId（如 Free/v2 账号）", () => {
+  const parsed = optionsFromStatus({
+    data: {
+      status: {
+        modelOptions: {
+          schemaVersion: 2,
+          display: { title: "Model" },
+          selectedOptionId: "model.deepseek-v4.1-flash",
+          options: null,
+        },
+      },
+    },
+  })
+  assert.ok(parsed)
+  assert.equal(parsed.selected, "model.deepseek-v4.1-flash")
+  assert.equal(parsed.options.length, 1)
+  assert.equal(parsed.options[0].id, "deepseek-v4.1-flash")
+  assert.equal(parsed.options[0].optionId, "model.deepseek-v4.1-flash")
+})
