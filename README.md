@@ -17,7 +17,7 @@
 - **双端原生验证码登录**：国内站支持手机号短信验证码（`code` 字段）；国际站支持邮箱验证码（`email-otp`，`otp` 字段），同时两端均支持 Cookie 自动续期与 Bearer；
 - **按会话任务隔离（默认开启）**：每个 magpie session 映射独立的 Today task conversation，避免污染主会话（可用 `isolation: "main"` 关闭）；
 - **图片附件上传**：自动上传 `image_url`（data URL / http(s)）至 `/v1/files` 并写入 canonical `uploadedFile`；
-- **实时档位目录与可靠切档**：从 `/v1/pricing/status` 现拉账号可用档位，按账号追踪当前激活档位，切换 `A → B → A` 时可靠触发 `PUT /v1/pricing/model-option`；
+- **实时模型目录与可靠切档（v2 + v1 双协议兼容）**：优先从 `/v1/model-services/catalog` 与 `/v1/model-services/selection` 拉取账号全部官方及自定义模型（自动兼容国际站 `today.ai` v2 目录，不可用时无缝回退 `/v1/pricing/status`），按账号追踪当前激活档位，切换 `A → B → A` 时可靠触发 `PUT /v1/model-services/selection`（或 v1 `PUT /v1/pricing/model-option`）；
 - **双端合规导出**：按 `magpie-community/plugins` 规范拆分 `opencode.mjs`（OpenCode 1.x / magpie）与 `opencode2.mjs`（OpenCode 2.x）。
 
 > 注意：若同时启用了 `magpie-providers-hub` 的 `hub-today` / `hub-today-intl`，两端共用同一 Today 账号套餐额度池。

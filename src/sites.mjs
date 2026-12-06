@@ -22,14 +22,17 @@ export const CLIENT_PLATFORM = "web"
 
 /**
  * 与 web 客户端对齐的能力声明。
- * 注意：不要带 pricing.model_options.v2 —— 带上该项后 /v1/pricing/status 会返回
- * schemaVersion=2 且 modelOptions.options=null，导致无法直接从 pricing/status 读取模型目录。
+ * 注意：基础能力不含 pricing.model_options.v2 —— 保持 /v1/pricing/status 返回 v1 兼容目录作为兜底；
+ * 调用 /v1/model-services/* 时单独附带 pricing.model_options.v2（见 MODEL_SERVICES_CAPABILITIES）。
  */
 export const CLIENT_CAPABILITIES =
   "chat.automation_card.v1,chat.brief_card.v1,chat.browser.v1,chat.connector_automation_card.v1," +
   "chat.connector_auth_card.v1,chat.follow_up_recommendations.v1,chat.qa_single_select.immediate.v1," +
   "chat.qa_cardflow_single.v1,chat.message_reactions.unicode.v1,connectors.account_management.v1," +
   "pricing.cn_usage_locked_recovery.v1"
+
+/** /v1/model-services/* 端点使用的能力声明（含 pricing.model_options.v2） */
+export const MODEL_SERVICES_CAPABILITIES = `${CLIENT_CAPABILITIES},pricing.model_options.v2`
 
 /** 单条 canonical 消息请求体硬限 1 MiB */
 export const BODY_LIMIT_BYTES = 1024 * 1024

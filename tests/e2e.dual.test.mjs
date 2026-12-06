@@ -80,7 +80,9 @@ test("双端独立 WS 对话：国内站与国际站并发不串台", async () =
   assert.equal(sseText(await cnRes.text()), "国内站回答")
   assert.equal(sseText(await glRes.text()), "Global Answer")
   assert.equal(cnMock.state.modes.at(-1), "model.glm-5.4")
+  assert.equal(cnMock.state.modeEndpoints.at(-1), "/v1/pricing/model-option")
   assert.equal(globalMock.state.modes.at(-1), "model.gpt-5.2")
+  assert.equal(globalMock.state.modeEndpoints.at(-1), "/v1/model-services/selection")
 })
 
 test("切档回归：A → B → A 切回 A 时必须再次 PUT（修复旧版永久缓存卡死）", async () => {

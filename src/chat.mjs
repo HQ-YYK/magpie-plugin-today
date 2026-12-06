@@ -5,9 +5,8 @@ import { CHAT_TIMEOUT_MS, PROMPT_MAX_BYTES, resolveSite, SITES } from "./sites.m
 import {
   ensureRegisteredDevice,
   fetchCapabilities,
-  fetchPricingStatus,
   isAuthFailure,
-  putModelOption,
+  selectModelOption,
   TodayApiError,
   uploadedFileOf,
   uploadFile,
@@ -24,7 +23,7 @@ import {
   SSE_DONE,
   truncate,
 } from "./pure.mjs"
-import { isFresh, optionIdForModel, optionsFromStatus, rememberOptions } from "./catalog.mjs"
+import { isFresh, loadAccountCatalog, optionEntryForModel, rememberOptions } from "./catalog.mjs"
 import { DONE, ERROR, streamReply, TEXT } from "./stream.mjs"
 
 export const CODES = Object.freeze({
@@ -400,8 +399,7 @@ async function ensureMode({ site, token, deviceId, model, accountKey, log }) {
       if (modeInaccessible.has(scope)) return
       if (!isFresh(accountKey, site.id)) {
         try {
-          const status = await fetchPricingStatus({ site, token, deviceId })
-          const parsed = optionsFromStatus({ data: { status } })
+          const parsed = await loadAccountCatalog({ site, token, deviceId })
           if (parsed) {
             rememberOptions(accountKey, parsed, site.id)
             if (parsed.selected && !currentModeByAccount.has(scope)) {
@@ -412,14 +410,22 @@ async function ensureMode({ site, token, deviceId, model, accountKey, log }) {
           // 拉不到目录就不切档
         }
       }
-      const optionId = optionIdForModel(model, accountKey, site.id)
+      const entry = optionEntryForModel(model, accountKey, site.id)
+      const optionId = entry?.optionId ?? null
       if (!optionId) {
         log(`模型 ${model} 不在这个账号的档位表里，按账号当前档位跑`, "debug")
         return
       }
       if (currentModeByAccount.get(scope) === optionId) return
       try {
-        await putModelOption({ site, token, deviceId, optionId })
+        await selectModelOption({
+          site,
+          token,
+          deviceId,
+          optionId,
+          providerId: entry?.providerId || "",
+          source: entry?.source || "model-services",
+        })
         currentModeByAccount.set(scope, optionId)
         log(`已把 ${site.name} 档位切到 ${optionId}`, "debug")
       } catch (error) {

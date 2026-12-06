@@ -18,8 +18,8 @@ import {
   textOfMessage,
   truncate,
 } from "../src/pure.mjs"
-import { CLIENT_CAPABILITIES, resolveSite, SITES } from "../src/sites.mjs"
-import { optionsFromStatus } from "../src/catalog.mjs"
+import { CLIENT_CAPABILITIES, MODEL_SERVICES_CAPABILITIES, resolveSite, SITES } from "../src/sites.mjs"
+import { optionsFromModelServices, optionsFromStatus } from "../src/catalog.mjs"
 
 test("双端静态兜底模型：国内站与国际站指向各自 apiBase，默认支持图片输入", () => {
   const cn = staticModels(SITES.cn)
@@ -131,8 +131,73 @@ test("JWT 过期时间、设备 ID 与 token 粗算", () => {
   assert.equal(bodyForPrompt("hi").parts[0].text, "hi")
 })
 
-test("CLIENT_CAPABILITIES 不包含 pricing.model_options.v2，避免 /v1/pricing/status 返回 options:null", () => {
+test("CLIENT_CAPABILITIES 不包含 pricing.model_options.v2，MODEL_SERVICES_CAPABILITIES 包含它", () => {
   assert.equal(CLIENT_CAPABILITIES.includes("pricing.model_options.v2"), false)
+  assert.equal(MODEL_SERVICES_CAPABILITIES.includes("pricing.model_options.v2"), true)
+})
+
+test("optionsFromModelServices 正确解析 v2 官方目录 + 标签 + 自定义模型 + 当前选中", () => {
+  const parsed = optionsFromModelServices(
+    {
+      official: {
+        items: [
+          {
+            optionId: "model.gpt-6-luna",
+            name: "GPT-6 Luna",
+            description: "Fast",
+            publisher: { publisherId: "openai", name: "OpenAI" },
+            tags: [{ text: "1×", style: "gray" }],
+            disabled: false,
+          },
+          {
+            optionId: "model.claude-sonnet-4.6",
+            name: "Claude Sonnet 4.6",
+            description: "Balanced",
+            publisher: { publisherId: "anthropic", name: "Anthropic" },
+            tags: [{ text: "2×", style: "blue" }],
+            disabled: false,
+          },
+          {
+            optionId: "model.locked",
+            name: "Locked",
+            description: "Pro only",
+            publisher: { publisherId: "other", name: "Other" },
+            tags: [],
+            disabled: true,
+          },
+        ],
+      },
+      custom: { items: [] },
+    },
+    { selection: { type: "official", optionId: "model.gpt-6-luna" } },
+    [
+      {
+        configId: "cfg_1",
+        provider: { providerId: "openrouter", name: "OpenRouter" },
+        credentialHint: "sk-***",
+        optionId: null,
+        models: [
+          {
+            modelId: "my-custom-4o",
+            name: "My 4o",
+            optionId: "custom.credential_abc.my-custom-4o",
+            isSelected: false,
+          },
+        ],
+      },
+    ],
+  )
+  assert.ok(parsed)
+  assert.equal(parsed.source, "model-services")
+  assert.equal(parsed.selected, "model.gpt-6-luna")
+  assert.equal(parsed.options.length, 4)
+  assert.equal(parsed.options[0].id, "gpt-6-luna")
+  assert.equal(parsed.options[0].name, "GPT-6 Luna（1×）")
+  assert.equal(parsed.options[1].id, "claude-sonnet-4.6")
+  assert.equal(parsed.options[2].disabled, true)
+  assert.equal(parsed.options[3].id, "my-custom-4o")
+  assert.equal(parsed.options[3].providerId, "openrouter")
+  assert.equal(parsed.options[3].type, "custom")
 })
 
 test("optionsFromStatus 兼容 options:null 但存在 selectedOptionId（如 Free/v2 账号）", () => {

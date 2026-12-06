@@ -140,7 +140,17 @@ test("双端 provider.models 与 auth.usage 各自返回对应站点数据", asy
   const cnModels = await cnPlugin.provider.models({ models: {} }, { auth: cnAccount })
   const glModels = await globalPlugin.provider.models({ models: {} }, { auth: glAccount })
   assert.deepEqual(Object.keys(cnModels).sort(), ["deepseek-v4.1-flash", "glm-5.4"])
-  assert.deepEqual(Object.keys(glModels).sort(), ["claude-sonnet-4.6", "gpt-5.2"])
+  assert.deepEqual(Object.keys(glModels).sort(), [
+    "claude-opus-4.6",
+    "claude-sonnet-4.6",
+    "deepseek-v4.1",
+    "gemini-3-flash",
+    "gemini-3-pro",
+    "gpt-5.2",
+    "gpt-6-luna",
+    "kimi-k3.1",
+  ])
+  assert.equal(glModels["gpt-6-luna"].name, "GPT-6 Luna（1×）")
 
   const cnUsage = await cnPlugin.auth.usage(async () => cnAccount)
   const glUsage = await globalPlugin.auth.usage(async () => glAccount)

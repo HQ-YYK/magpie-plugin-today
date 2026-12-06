@@ -5,9 +5,13 @@
 //   POST {api}/registry/devices                → { device:{ id }, created }
 //   GET  {api}/v1/users/me                     → 身份
 //   GET  {api}/v1/users/me/protocol-capabilities → mainConversationId / 协议版本
-//   GET  {api}/v1/pricing/status               → 套餐 + 额度 + modelOptions
+//   GET  {api}/v1/pricing/status               → 套餐 + 额度 + v1 modelOptions（兜底）
 //   GET  {api}/v1/pricing/resets               → 重置窗口
-//   PUT  {api}/v1/pricing/model-option         → { optionId } 切档
+//   PUT  {api}/v1/pricing/model-option         → { optionId } v1 切档（兜底）
+//   GET  {api}/v1/model-services/catalog       → v2 模型服务官方/自定义目录
+//   GET  {api}/v1/model-services/selection     → v2 当前选中模型
+//   PUT  {api}/v1/model-services/selection     → { optionId, providerId? } v2 切档
+//   GET  {api}/v1/model-services/custom-models/configs → 用户已配置的自定义模型
 //   POST {api}/v1/messages                     → canonical 消息追加
 //   GET  {api}/v1/conversations/messages       → 历史/增量
 //   POST {api}/v1/files                        → 附件上传
@@ -21,6 +25,7 @@ import {
   APP_VERSION,
   CLIENT_CAPABILITIES,
   CLIENT_PLATFORM,
+  MODEL_SERVICES_CAPABILITIES,
   resolveSite,
   SITES,
 } from "./sites.mjs"
@@ -44,12 +49,12 @@ export function isAuthFailure(error) {
   return /unauthorized|401|invalid token|token expired|login required|未登录/i.test(m)
 }
 
-function clientHeaders(site, token, deviceId, { json = false } = {}) {
+function clientHeaders(site, token, deviceId, { json = false, capabilities = CLIENT_CAPABILITIES } = {}) {
   const h = {
     accept: "application/json",
     "accept-language": site.acceptLanguage || "zh-CN,zh;q=0.9,en;q=0.8",
     "x-app-version": APP_VERSION,
-    "x-client-capabilities": CLIENT_CAPABILITIES,
+    "x-client-capabilities": capabilities,
     "x-client-platform": CLIENT_PLATFORM,
     "x-device-id": deviceId,
     "x-timezone": site.timezone || "Asia/Shanghai",
@@ -76,12 +81,15 @@ function envelopeError(payload, status) {
   return new TodayApiError(message || `HTTP ${status}`, { status, code })
 }
 
-async function requestJson(url, { site, method = "GET", token, deviceId, body, signal, phase = "" } = {}) {
+async function requestJson(
+  url,
+  { site, method = "GET", token, deviceId, body, signal, phase = "", capabilities = CLIENT_CAPABILITIES } = {},
+) {
   let response
   try {
     response = await fetch(url, {
       method,
-      headers: clientHeaders(site, token, deviceId, { json: body !== undefined }),
+      headers: clientHeaders(site, token, deviceId, { json: body !== undefined, capabilities }),
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     })
@@ -453,6 +461,121 @@ export async function putModelOption({ site = SITES.cn, overrides, token, device
     phase: "model-option",
   })
   return payload?.data ?? payload ?? null
+}
+
+/** v2 模型服务目录：GET /v1/model-services/catalog */
+export async function fetchModelServicesCatalog({ site = SITES.cn, overrides, token, deviceId, signal }) {
+  const s = resolveSite(site, overrides)
+  const payload = await requestJson(`${s.apiBase}/v1/model-services/catalog`, {
+    site: s,
+    token,
+    deviceId,
+    signal,
+    phase: "model-services-catalog",
+    capabilities: MODEL_SERVICES_CAPABILITIES,
+  })
+  return payload?.data ?? payload ?? null
+}
+
+/** v2 当前选中模型：GET /v1/model-services/selection */
+export async function fetchModelServicesSelection({ site = SITES.cn, overrides, token, deviceId, signal }) {
+  const s = resolveSite(site, overrides)
+  const payload = await requestJson(`${s.apiBase}/v1/model-services/selection`, {
+    site: s,
+    token,
+    deviceId,
+    signal,
+    phase: "model-services-selection",
+    capabilities: MODEL_SERVICES_CAPABILITIES,
+  })
+  return payload?.data ?? payload ?? null
+}
+
+/** v2 自定义模型配置列表（分页拉取，最多 5 页）：GET /v1/model-services/custom-models/configs */
+export async function fetchCustomModelConfigs({ site = SITES.cn, overrides, token, deviceId, signal }) {
+  const s = resolveSite(site, overrides)
+  const items = []
+  const seen = new Set()
+  let cursor = null
+  for (let page = 0; page < 5; page += 1) {
+    const params = new URLSearchParams({ limit: "20" })
+    if (cursor) params.set("cursor", cursor)
+    const payload = await requestJson(`${s.apiBase}/v1/model-services/custom-models/configs?${params.toString()}`, {
+      site: s,
+      token,
+      deviceId,
+      signal,
+      phase: "model-services-custom",
+      capabilities: MODEL_SERVICES_CAPABILITIES,
+    })
+    const data = payload?.data ?? payload ?? {}
+    if (Array.isArray(data.items)) items.push(...data.items)
+    const paging = data.paging ?? {}
+    if (!paging.hasMore || !paging.nextCursor || seen.has(paging.nextCursor)) break
+    seen.add(paging.nextCursor)
+    cursor = paging.nextCursor
+  }
+  return items
+}
+
+/** v2 切换模型：PUT /v1/model-services/selection */
+export async function putModelServiceSelection({
+  site = SITES.cn,
+  overrides,
+  token,
+  deviceId,
+  optionId,
+  providerId = "",
+  signal,
+}) {
+  const s = resolveSite(site, overrides)
+  const body = providerId ? { optionId, providerId } : { optionId }
+  const payload = await requestJson(`${s.apiBase}/v1/model-services/selection`, {
+    site: s,
+    method: "PUT",
+    token,
+    deviceId,
+    body,
+    signal,
+    phase: "model-services-select",
+    capabilities: MODEL_SERVICES_CAPABILITIES,
+  })
+  return payload?.data ?? payload ?? null
+}
+
+/**
+ * 统一切档：
+ * - 当目录来自 v2 model-services（或未知来源）时，优先 PUT /v1/model-services/selection，
+ *   若服务端不支持（404/405/501）回退到 PUT /v1/pricing/model-option；
+ * - 当目录来自 v1 pricing/status 时，优先 PUT /v1/pricing/model-option，
+ *   若服务端拒绝（400/404/405/422/501）再尝试 PUT /v1/model-services/selection。
+ */
+export async function selectModelOption({
+  site = SITES.cn,
+  overrides,
+  token,
+  deviceId,
+  optionId,
+  providerId = "",
+  source = "model-services",
+  signal,
+}) {
+  if (source === "pricing") {
+    try {
+      return await putModelOption({ site, overrides, token, deviceId, optionId, signal })
+    } catch (error) {
+      const status = Number(error?.status) || 0
+      if (![400, 404, 405, 422, 501].includes(status)) throw error
+      return await putModelServiceSelection({ site, overrides, token, deviceId, optionId, providerId, signal })
+    }
+  }
+  try {
+    return await putModelServiceSelection({ site, overrides, token, deviceId, optionId, providerId, signal })
+  } catch (error) {
+    const status = Number(error?.status) || 0
+    if (![404, 405, 501].includes(status)) throw error
+    return await putModelOption({ site, overrides, token, deviceId, optionId, signal })
+  }
 }
 
 // ── 会话 ──────────────────────────────────────────────────────────────

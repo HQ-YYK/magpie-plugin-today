@@ -14,6 +14,7 @@ export async function startMockToday({
   modeForbidden = false,
   midStreamErrorFrame = false,
   webTokenStatus = 200,
+  modelServicesMode = siteKey === "global" ? "v2" : "v1",
 } = {}) {
   const isGlobal = siteKey === "global"
   const state = {
@@ -31,6 +32,7 @@ export async function startMockToday({
     appended: [],
     history: [],
     modes: [],
+    modeEndpoints: [],
     sockets: new Set(),
     wsConnections: 0,
     hellos: [],
@@ -152,6 +154,76 @@ export async function startMockToday({
       })
     }
 
+    if (req.method === "GET" && url.pathname === "/v1/model-services/catalog") {
+      if (modelServicesMode !== "v2") {
+        return json(404, { success: false, code: "common.not_found", message: "Not Found", data: null })
+      }
+      const items = isGlobal
+        ? [
+            { optionId: "model.gpt-6-luna", name: "GPT-6 Luna", description: "Fast", publisher: { publisherId: "openai", name: "OpenAI" }, tags: [{ text: "1×", style: "gray" }], disabled: false },
+            { optionId: "model.gpt-5.2", name: "GPT-5.2", description: "Flagship", publisher: { publisherId: "openai", name: "OpenAI" }, tags: [{ text: "4×", style: "blue" }], disabled: false },
+            { optionId: "model.claude-sonnet-4.6", name: "Claude Sonnet 4.6", description: "Balanced", publisher: { publisherId: "anthropic", name: "Anthropic" }, tags: [{ text: "2×", style: "blue" }], disabled: false },
+            { optionId: "model.claude-opus-4.6", name: "Claude Opus 4.6", description: "Deep", publisher: { publisherId: "anthropic", name: "Anthropic" }, tags: [{ text: "5×", style: "yellow" }], disabled: false },
+            { optionId: "model.gemini-3-pro", name: "Gemini 3 Pro", description: "Multimodal", publisher: { publisherId: "google", name: "Google" }, tags: [{ text: "2×", style: "blue" }], disabled: false },
+            { optionId: "model.gemini-3-flash", name: "Gemini 3 Flash", description: "Fast", publisher: { publisherId: "google", name: "Google" }, tags: [{ text: "0.5×", style: "gray" }], disabled: false },
+            { optionId: "model.deepseek-v4.1", name: "DeepSeek V4.1", description: "Reasoning", publisher: { publisherId: "deepseek", name: "DeepSeek" }, tags: [{ text: "1×", style: "gray" }], disabled: false },
+            { optionId: "model.kimi-k3.1", name: "Kimi K3.1", description: "Long context", publisher: { publisherId: "moonshot", name: "Moonshot" }, tags: [{ text: "1×", style: "gray" }], disabled: false },
+            { optionId: "model.disabled-x", name: "Disabled", description: "Locked", publisher: { publisherId: "other", name: "Other" }, tags: [], disabled: true },
+          ]
+        : [
+            { optionId: "model.deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", description: "", publisher: { publisherId: "deepseek", name: "DeepSeek" }, tags: [{ text: "1×", style: "gray" }], disabled: false },
+            { optionId: "model.glm-5.4", name: "GLM 5.4", description: "", publisher: { publisherId: "zhipu", name: "Zhipu" }, tags: [{ text: "4×", style: "blue" }], disabled: false },
+          ]
+      return json(200, {
+        success: true,
+        code: "common.ok",
+        message: "OK",
+        data: { official: { items }, custom: { items: [] } },
+      })
+    }
+
+    if (req.method === "GET" && url.pathname === "/v1/model-services/selection") {
+      if (modelServicesMode !== "v2") {
+        return json(404, { success: false, code: "common.not_found", message: "Not Found", data: null })
+      }
+      const optionId = state.modes.at(-1) ?? (isGlobal ? "model.gpt-6-luna" : "model.deepseek-v4.1-flash")
+      return json(200, {
+        success: true,
+        code: "common.ok",
+        message: "OK",
+        data: { selection: { type: "official", optionId } },
+      })
+    }
+
+    if (req.method === "GET" && url.pathname === "/v1/model-services/custom-models/configs") {
+      if (modelServicesMode !== "v2") {
+        return json(404, { success: false, code: "common.not_found", message: "Not Found", data: null })
+      }
+      return json(200, {
+        success: true,
+        code: "common.ok",
+        message: "OK",
+        data: { items: [], paging: { nextCursor: null, hasMore: false } },
+      })
+    }
+
+    if (req.method === "PUT" && url.pathname === "/v1/model-services/selection") {
+      if (modelServicesMode !== "v2") {
+        return json(404, { success: false, code: "common.not_found", message: "Not Found", data: null })
+      }
+      if (modeForbidden) {
+        return json(403, { success: false, code: "auth.forbidden", message: "Forbidden", data: null })
+      }
+      state.modes.push(body?.optionId)
+      state.modeEndpoints.push("/v1/model-services/selection")
+      return json(200, {
+        success: true,
+        code: "common.ok",
+        message: "OK",
+        data: { selection: { type: "official", optionId: body?.optionId } },
+      })
+    }
+
     if (req.method === "GET" && url.pathname === "/v1/pricing/status") {
       const options = isGlobal
         ? [
@@ -164,9 +236,23 @@ export async function startMockToday({
             { id: "model.glm-5.4", disabled: false, display: { title: "GLM 5.4", subtitle: "4×" } },
             { id: "model.retired-x", disabled: true, display: { title: "Retired", subtitle: "" } },
           ]
+      const modelOptions =
+        modelServicesMode === "v2"
+          ? {
+              schemaVersion: 2,
+              display: { title: "Model", description: "" },
+              selectedOptionId: isGlobal ? "model.gpt-6-luna" : "model.deepseek-v4.1-flash",
+              options: null,
+            }
+          : {
+              schemaVersion: 1,
+              selectedOptionId: options[0].id,
+              options,
+            }
       return json(200, {
         success: true,
         code: "common.ok",
+        message: "OK",
         data: {
           status: {
             schemaVersion: 1,
@@ -191,10 +277,7 @@ export async function startMockToday({
                 ],
               },
             },
-            modelOptions: {
-              selectedOptionId: options[0].id,
-              options,
-            },
+            modelOptions,
           },
         },
       })
@@ -215,6 +298,7 @@ export async function startMockToday({
         return json(403, { success: false, code: "auth.forbidden", message: "Forbidden", data: null })
       }
       state.modes.push(body?.optionId)
+      state.modeEndpoints.push("/v1/pricing/model-option")
       return json(200, { success: true, code: "common.ok", data: { modelOptions: { selectedOptionId: body?.optionId } } })
     }
 

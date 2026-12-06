@@ -18,10 +18,10 @@ import {
   resolveCredential,
   TokenKeeper,
 } from "./src/auth.mjs"
-import { exchangeToken, fetchPricingStatus, isAuthFailure } from "./src/http.mjs"
+import { exchangeToken, isAuthFailure } from "./src/http.mjs"
 import { launchBrowserSession, waitForBrowserLogin } from "./src/browser.mjs"
 import { buildModelRow, staticModels } from "./src/pure.mjs"
-import { optionsFromStatus, rememberOptions } from "./src/catalog.mjs"
+import { loadAccountCatalog, rememberOptions } from "./src/catalog.mjs"
 import { readUsage } from "./src/usage.mjs"
 import { ICON, NPM } from "./src/identity.mjs"
 
@@ -368,13 +368,12 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
         }
 
         try {
-          const status = await fetchPricingStatus({
+          const parsed = await loadAccountCatalog({
             site: s,
             overrides: options?.overrides,
             token: current.token,
             deviceId: current.deviceId,
           })
-          const parsed = optionsFromStatus({ data: { status } })
           if (!parsed) return fallback
 
           const accountKey = current.account || auth.uid || ""
@@ -392,6 +391,10 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
               attachments: settings.attachments,
             })
           }
+          log(
+            `已加载 ${s.name} 模型目录（来源=${parsed.source ?? "unknown"}，总计=${parsed.options.length}，可用=${Object.keys(out).length}）`,
+            "debug",
+          )
           return Object.keys(out).length > 0 ? out : fallback
         } catch (error) {
           if (isAuthFailure(error)) {
