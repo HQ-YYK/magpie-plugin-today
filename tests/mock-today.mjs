@@ -15,6 +15,9 @@ export async function startMockToday({
   midStreamErrorFrame = false,
   webTokenStatus = 200,
   modelServicesMode = siteKey === "global" ? "v2" : "v1",
+  postDelayMs = 0,
+  pollFailStatus = 0,
+  replyState = "completed",
 } = {}) {
   const isGlobal = siteKey === "global"
   const state = {
@@ -30,6 +33,8 @@ export async function startMockToday({
     expectedOtp: "123456",
     cookieStyle,
     appended: [],
+    postedWithMode: [],
+    currentMode: isGlobal ? "model.gpt-6-luna" : "model.deepseek-v4.1-flash",
     history: [],
     modes: [],
     modeEndpoints: [],
@@ -215,6 +220,7 @@ export async function startMockToday({
         return json(403, { success: false, code: "auth.forbidden", message: "Forbidden", data: null })
       }
       state.modes.push(body?.optionId)
+      state.currentMode = body?.optionId
       state.modeEndpoints.push("/v1/model-services/selection")
       return json(200, {
         success: true,
@@ -298,6 +304,7 @@ export async function startMockToday({
         return json(403, { success: false, code: "auth.forbidden", message: "Forbidden", data: null })
       }
       state.modes.push(body?.optionId)
+      state.currentMode = body?.optionId
       state.modeEndpoints.push("/v1/pricing/model-option")
       return json(200, { success: true, code: "common.ok", data: { modelOptions: { selectedOptionId: body?.optionId } } })
     }
@@ -346,7 +353,12 @@ export async function startMockToday({
         return json(400, { code: "invalid_request", message: "bad canonical body" })
       }
 
+      if (postDelayMs > 0) await new Promise((r) => setTimeout(r, postDelayMs))
       state.appended.push(body)
+      state.postedWithMode.push({
+        text: body?.body?.parts?.[0]?.text ?? "",
+        mode: state.currentMode,
+      })
       const userMessage = {
         id: `u_${randomUUID()}`,
         conversationId,
@@ -368,9 +380,10 @@ export async function startMockToday({
         taskId,
         cursor: `cu_${state.history.length}`,
         role: "assistant",
-        state: "completed",
+        state: replyState,
         isFinal: true,
         originClientMessageId: clientMessageId,
+        ...(replyState === "failed" ? { error: "upstream generation failed" } : {}),
         body: { parts: [{ messageType: "turn", content: { text: [fullText] } }] },
       }
       state.history.push(finalMsg)
@@ -396,7 +409,7 @@ export async function startMockToday({
                 data: {
                   message: {
                     ...finalMsg,
-                    state: isLast ? "completed" : "in_progress",
+                    state: isLast ? replyState : "in_progress",
                     isFinal: isLast,
                     body: { parts: [{ messageType: "turn", content: { text: acc } }] },
                   },
@@ -412,6 +425,9 @@ export async function startMockToday({
     }
 
     if (req.method === "GET" && url.pathname === "/v1/conversations/messages") {
+      if (pollFailStatus > 0) {
+        return json(pollFailStatus, { success: false, code: "auth.unauthorized", message: "Unauthorized" })
+      }
       const cid = url.searchParams.get("conversationId")
       const after = url.searchParams.get("after")
       let items = state.history.filter((m) => m.conversationId === cid)

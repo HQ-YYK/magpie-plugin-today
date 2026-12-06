@@ -8,7 +8,7 @@ import {
   SITES,
   WS_SETUP_TIMEOUT_MS,
 } from "./sites.mjs"
-import { appendMessage, fetchHistory, fetchWsTicket } from "./http.mjs"
+import { appendMessage, fetchHistory, fetchWsTicket, isAuthFailure } from "./http.mjs"
 import { conversationOf, forgetConversation, rememberConversation } from "./sessions.mjs"
 import { bodyForPrompt, deltaOf, isMessageDone, isReplyTo, textOfMessage } from "./pure.mjs"
 
@@ -34,6 +34,8 @@ export async function* streamReply({
   accountKey = "",
   signal,
   idleTimeoutMs = IDLE_TIMEOUT_MS,
+  beforeSend = null,
+  serializeSend = null,
   log = () => {},
 }) {
   const s = resolveSite(site, overrides)
@@ -101,17 +103,28 @@ export async function* streamReply({
       return accepted
     }
 
-    try {
-      const accepted = await send({ create: mustCreate })
-      userMessage = accepted.message
-    } catch (error) {
-      if (isolated && (Number(error?.status) === 404 || Number(error?.status) === 400)) {
-        forgetConversation(accountKey, sessionKey, s.id)
-        const accepted = await send({ create: true })
-        userMessage = accepted.message
-      } else {
-        throw error
+    const dispatchSend = async () => {
+      if (typeof beforeSend === "function") {
+        await beforeSend()
       }
+      try {
+        const accepted = await send({ create: mustCreate })
+        userMessage = accepted.message
+      } catch (error) {
+        if (isolated && (Number(error?.status) === 404 || Number(error?.status) === 400)) {
+          forgetConversation(accountKey, sessionKey, s.id)
+          const accepted = await send({ create: true })
+          userMessage = accepted.message
+        } else {
+          throw error
+        }
+      }
+    }
+
+    if (typeof serializeSend === "function") {
+      await serializeSend(dispatchSend)
+    } else {
+      await dispatchSend()
     }
 
     if (socket) {
@@ -349,6 +362,10 @@ async function* pumpSocket(socket, { clientMessageId, state, idleTimeoutMs, sign
       if (/^chat\.(message_ready|message_updated)\.v2$/.test(event)) {
         const message = data?.message ?? normalizeLegacyMessage(data)
         if (!message || !isReplyTo(message, clientMessageId)) continue
+        if (isMessageFailed(message)) {
+          yield { type: ERROR, error: new Error(messageFailureReason(message)) }
+          return
+        }
         for (const piece of applySnapshot(state, message)) yield piece
         if (isMessageDone(message)) {
           yield { type: DONE, state }
@@ -460,7 +477,6 @@ async function* pollUntilDone({
   }
   let cursor = after ?? null
   let lastProgressAt = Date.now()
-  let sawReply = false
   while (true) {
     if (signal?.aborted) {
       yield { type: ERROR, error: signal.reason ?? new Error("aborted") }
@@ -486,12 +502,19 @@ async function* pollUntilDone({
       })
     } catch (error) {
       if (signal?.aborted) throw error
+      if (isAuthFailure(error)) {
+        yield { type: ERROR, error }
+        return
+      }
       await sleep(POLL_INTERVAL_MS * 2, signal)
       continue
     }
     for (const message of page.items) {
       if (!isReplyTo(message, clientMessageId)) continue
-      sawReply = true
+      if (isMessageFailed(message)) {
+        yield { type: ERROR, error: new Error(messageFailureReason(message)) }
+        return
+      }
       let emitted = false
       for (const piece of applySnapshot(state, message)) {
         emitted = true
@@ -504,9 +527,25 @@ async function* pollUntilDone({
       }
     }
     cursor = page.nextCursor ?? page.items[page.items.length - 1]?.cursor ?? cursor
-    if (!sawReply) lastProgressAt = Date.now()
     await sleep(POLL_INTERVAL_MS, signal)
   }
+}
+
+function isMessageFailed(message) {
+  const s = String(message?.state ?? "").toLowerCase()
+  return s === "failed" || s === "error"
+}
+
+function messageFailureReason(message) {
+  const detail =
+    typeof message?.error === "string"
+      ? message.error
+      : typeof message?.error?.message === "string"
+        ? message.error.message
+        : typeof message?.failureReason === "string"
+          ? message.failureReason
+          : ""
+  return detail.trim() || "Today 服务端返回失败状态"
 }
 
 function clamp(n, lo, hi) {

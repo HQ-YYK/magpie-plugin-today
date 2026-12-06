@@ -141,7 +141,7 @@ test("轮询兜底：ws-ticket 不可用时仍能完成流式输出", async () =
   }
 })
 
-test("401 失效带 x-magpie-sign-in: expired；切档 403 与中途 error 帧不中断对话", async () => {
+test("401 失效带 x-magpie-sign-in: expired；切档 403 拒绝发消息且不误标过期；中途 error 帧不中断对话", async () => {
   const dead = await startMockToday({ siteKey: "global", failAuth: true })
   try {
     const res = await chatFetch({
@@ -162,7 +162,30 @@ test("401 失效带 x-magpie-sign-in: expired；切档 403 与中途 error 帧�
     await dead.close()
   }
 
-  const noisy = await startMockToday({ siteKey: "cn", modeForbidden: true, midStreamErrorFrame: true, replyText: ["稳", "定"] })
+  // 显式切档被拒（403）→ 必须中止并报 403，不发消息、不静默用错误模型、不误标登录过期
+  const refused = await startMockToday({ siteKey: "global", modeForbidden: true })
+  try {
+    const res = await chatFetch({
+      site: SITES.global,
+      overrides: refused.overrides,
+      input: new Request("http://local/v1/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-5.2", stream: false, messages: [{ role: "user", content: "hi" }] }),
+      }),
+      token: "jwt-refused",
+      deviceId: "web_refused",
+      accountKey: "acct-refused",
+    })
+    assert.equal(res.status, 403)
+    assert.equal(res.headers.get("x-magpie-sign-in"), null)
+    assert.equal(refused.state.appended.length, 0)
+  } finally {
+    await refused.close()
+  }
+
+  // 中途 WS notice/error 帧不中断对话
+  const noisy = await startMockToday({ siteKey: "cn", midStreamErrorFrame: true, replyText: ["稳", "定"] })
   try {
     const res = await chatFetch({
       site: SITES.cn,
@@ -180,6 +203,111 @@ test("401 失效带 x-magpie-sign-in: expired；切档 403 与中途 error 帧�
     assert.equal(sseText(await res.text()), "稳定")
   } finally {
     await noisy.close()
+  }
+})
+
+test("同账号并发请求两个不同模型：持锁覆盖 PUT + POST，杜绝串模", async () => {
+  const mock = await startMockToday({
+    siteKey: "global",
+    withWebSocket: true,
+    postDelayMs: 40,
+    replyText: ["ok"],
+  })
+  try {
+    const call = (model, text) =>
+      chatFetch({
+        site: SITES.global,
+        overrides: mock.overrides,
+        input: "http://local/v1/chat/completions",
+        init: {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model, stream: false, messages: [{ role: "user", content: text }] }),
+        },
+        token: "jwt-race",
+        deviceId: "web_race",
+        accountKey: "acct-race",
+      })
+
+    const [r1, r2] = await Promise.all([call("gpt-5.2", "for-gpt52"), call("claude-sonnet-4.6", "for-claude")])
+    assert.equal(r1.status, 200)
+    assert.equal(r2.status, 200)
+    assert.deepEqual(mock.state.postedWithMode, [
+      { text: "for-gpt52", mode: "model.gpt-5.2" },
+      { text: "for-claude", mode: "model.claude-sonnet-4.6" },
+    ])
+  } finally {
+    await mock.close()
+  }
+})
+
+test("轮询遇到 401 立刻返回过期错误（不死等超时）；服务端 state=failed 返回错误而非成功", async () => {
+  const poll401 = await startMockToday({ siteKey: "global", withWebSocket: false, pollFailStatus: 401 })
+  try {
+    const started = Date.now()
+    const res = await chatFetch({
+      site: SITES.global,
+      overrides: poll401.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: false, messages: [{ role: "user", content: "hi" }] }),
+      },
+      token: "jwt-poll401",
+      deviceId: "web_poll401",
+      accountKey: "acct-poll401",
+    })
+    assert.equal(res.status, 401)
+    assert.equal(res.headers.get("x-magpie-sign-in"), "expired")
+    assert.ok(Date.now() - started < 3000, "401 轮询必须快速失败，不能拖到超时")
+  } finally {
+    await poll401.close()
+  }
+
+  const failedMock = await startMockToday({ siteKey: "global", withWebSocket: false, replyState: "failed" })
+  try {
+    const res = await chatFetch({
+      site: SITES.global,
+      overrides: failedMock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: false, messages: [{ role: "user", content: "hi" }] }),
+      },
+      token: "jwt-failed",
+      deviceId: "web_failed",
+      accountKey: "acct-failed",
+    })
+    assert.equal(res.status, 502)
+  } finally {
+    await failedMock.close()
+  }
+})
+
+test("字符串 URL + init.signal 中断立即生效", async () => {
+  const slow = await startMockToday({ siteKey: "global", withWebSocket: false, postDelayMs: 500 })
+  try {
+    const ac = new AbortController()
+    setTimeout(() => ac.abort(new Error("user cancelled")), 50)
+    const res = await chatFetch({
+      site: SITES.global,
+      overrides: slow.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: false, messages: [{ role: "user", content: "cancel me" }] }),
+        signal: ac.signal,
+      },
+      token: "jwt-abort",
+      deviceId: "web_abort",
+      accountKey: "acct-abort",
+    })
+    assert.ok(res.status >= 400)
+  } finally {
+    await slow.close()
   }
 })
 

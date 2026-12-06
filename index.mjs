@@ -270,8 +270,17 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
 
       async refresh(auth) {
         if (!auth?.refresh) return undefined
-        const exchanged = await exchangeToken(auth.refresh, { site: s, overrides: options?.overrides })
-        return { access: exchanged.token, expires: exchanged.expires }
+        try {
+          const exchanged = await exchangeToken(auth.refresh, { site: s, overrides: options?.overrides })
+          return { access: exchanged.token, expires: exchanged.expires }
+        } catch (error) {
+          if (isAuthFailure(error)) {
+            throw Object.assign(new Error(String(error?.message ?? `${s.name} 登录已失效，请重新登录`)), {
+              signIn: "expired",
+            })
+          }
+          throw error
+        }
       },
 
       async loader(getAuth) {

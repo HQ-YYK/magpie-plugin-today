@@ -70,7 +70,6 @@ export function classifyError(error, fallback = CODES.upstreamError) {
  * 否则 A → B → A 切回 A 时会误判为已切换而不发 PUT，导致一直卡在 B。
  */
 const currentModeByAccount = new Map()
-const modeInaccessible = new Set()
 const modeLocks = new Map()
 
 /** `${site.apiBase}\n${token}` → 主会话 id */
@@ -78,9 +77,17 @@ const conversationCache = new Map()
 
 export function resetChatState() {
   currentModeByAccount.clear()
-  modeInaccessible.clear()
   modeLocks.clear()
   conversationCache.clear()
+}
+
+function serializeByAccount(scope, fn) {
+  const prev = modeLocks.get(scope) ?? Promise.resolve()
+  const run = prev.catch(() => {}).then(fn)
+  modeLocks.set(scope, run)
+  return run.finally(() => {
+    if (modeLocks.get(scope) === run) modeLocks.delete(scope)
+  })
 }
 
 async function resolveConversation({ site, token, deviceId, mainConversationId }) {
@@ -163,7 +170,8 @@ export async function chatFetch({
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error("timeout")), CHAT_TIMEOUT_MS)
   timer.unref?.()
-  const signal = request?.signal ? anySignal([request.signal, controller.signal], controller) : controller.signal
+  const callerSignal = request?.signal ?? init?.signal ?? null
+  const signal = callerSignal ? anySignal([callerSignal, controller.signal], controller) : controller.signal
 
   const prompt = truncate(promptFromMessages(messages, { maxBytes: PROMPT_MAX_BYTES }), PROMPT_MAX_BYTES)
   const images = attachments ? attachmentsOf(lastUserContent(messages)) : []
@@ -191,14 +199,10 @@ export async function chatFetch({
   }
 
   const acct = accountKey || deviceId
-  try {
-    await ensureMode({ site: s, token, deviceId, model, accountKey: acct, log })
-  } catch (error) {
-    log(`切档没成功（继续用账号当前档位，不影响对话）：${error?.message ?? error}`, "debug")
-  }
+  const scope = `${s.id}\n${acct}`
 
   try {
-    deviceId = await ensureRegisteredDevice({ site: s, token, deviceId })
+    deviceId = await ensureRegisteredDevice({ site: s, token, deviceId, signal })
   } catch {
     // 注册失败保留原 deviceId，轮询兜底
   }
@@ -209,7 +213,8 @@ export async function chatFetch({
   const created = Math.floor(Date.now() / 1000)
   const id = `chatcmpl-${randomUUID().replaceAll("-", "").slice(0, 24)}`
 
-  const sessionKey = String(request?.headers?.get("x-today-session") ?? "").slice(0, 128)
+  const reqHeaders = request ? request.headers : new Headers(init?.headers ?? {})
+  const sessionKey = String(reqHeaders.get("x-today-session") ?? "").slice(0, 128)
   const iterator = streamReply({
     site: s,
     token,
@@ -222,6 +227,8 @@ export async function chatFetch({
     sessionKey,
     accountKey: acct,
     signal,
+    serializeSend: (fn) => serializeByAccount(scope, fn),
+    beforeSend: () => ensureModeUnlocked({ site: s, token, deviceId, model, accountKey: acct, scope, signal, log }),
     log,
   })
 
@@ -238,6 +245,8 @@ export async function chatFetch({
         total_tokens: estimateTokens(prompt) + estimateTokens(text),
       }
       return json(200, completionFrame({ id, model, created, text, usage }))
+    } catch (error) {
+      return upstreamError(error, s.name)
     } finally {
       clearTimeout(timer)
     }
@@ -390,62 +399,59 @@ async function buildAttachmentParts({ site, token, deviceId, images, signal }) {
   return parts
 }
 
-async function ensureMode({ site, token, deviceId, model, accountKey, log }) {
-  const scope = `${site.id}\n${accountKey}`
-  const prev = modeLocks.get(scope) ?? Promise.resolve()
-  const run = prev
-    .catch(() => {})
-    .then(async () => {
-      if (modeInaccessible.has(scope)) return
-      if (!isFresh(accountKey, site.id)) {
-        try {
-          const parsed = await loadAccountCatalog({ site, token, deviceId })
-          if (parsed) {
-            rememberOptions(accountKey, parsed, site.id)
-            if (parsed.selected && !currentModeByAccount.has(scope)) {
-              currentModeByAccount.set(scope, parsed.selected)
-            }
-          }
-        } catch {
-          // 拉不到目录就不切档
+/**
+ * 在账号级互斥锁内执行切档，确保「PUT 切档 → POST /v1/messages」原子完成，
+ * 避免同一账号并发请求两个不同模型时串模。
+ * 若显式指定的模型切档被服务端拒绝（401/403/400/404/422），直接报错中止发送，
+ * 不静默用错误模型回答。
+ */
+async function ensureModeUnlocked({ site, token, deviceId, model, accountKey, scope, signal, log }) {
+  if (!isFresh(accountKey, site.id)) {
+    try {
+      const parsed = await loadAccountCatalog({ site, token, deviceId, signal })
+      if (parsed) {
+        rememberOptions(accountKey, parsed, site.id)
+        if (parsed.selected && !currentModeByAccount.has(scope)) {
+          currentModeByAccount.set(scope, parsed.selected)
         }
       }
-      const entry = optionEntryForModel(model, accountKey, site.id)
-      const optionId = entry?.optionId ?? null
-      if (!optionId) {
-        log(`模型 ${model} 不在这个账号的档位表里，按账号当前档位跑`, "debug")
-        return
-      }
-      if (currentModeByAccount.get(scope) === optionId) return
-      try {
-        await selectModelOption({
-          site,
-          token,
-          deviceId,
-          optionId,
-          providerId: entry?.providerId || "",
-          source: entry?.source || "model-services",
-        })
-        currentModeByAccount.set(scope, optionId)
-        log(`已把 ${site.name} 档位切到 ${optionId}`, "debug")
-      } catch (error) {
-        const status = Number(error?.status) || 0
-        if (status === 401 || status === 403) {
-          modeInaccessible.add(scope)
-          log(
-            `这个账号不能通过 API 切档（${status} ${error?.code ?? ""}），后续按账号当前档位跑：${error?.message ?? error}`,
-            "warning",
-          )
-          return
-        }
-        throw error
-      }
-    })
-  modeLocks.set(scope, run)
+    } catch (error) {
+      if (Number(error?.status) === 401) throw error
+      // 拉不到目录时不阻断通用兜底档位
+    }
+  }
+  const entry = optionEntryForModel(model, accountKey, site.id)
+  const optionId = entry?.optionId ?? null
+  if (!optionId) {
+    log(`模型 ${model} 不在这个账号的档位表里，按账号当前档位跑`, "debug")
+    return
+  }
+  if (currentModeByAccount.get(scope) === optionId) return
   try {
-    await run
-  } finally {
-    if (modeLocks.get(scope) === run) modeLocks.delete(scope)
+    await selectModelOption({
+      site,
+      token,
+      deviceId,
+      optionId,
+      providerId: entry?.providerId || "",
+      source: entry?.source || "model-services",
+      signal,
+    })
+    currentModeByAccount.set(scope, optionId)
+    log(`已把 ${site.name} 档位切到 ${optionId}`, "debug")
+  } catch (error) {
+    const status = Number(error?.status) || 0
+    if (status === 403) {
+      // 切档 403 通常是套餐权限不足，不是登录失效，不应误标 expired
+      const err = new TodayApiError(`切换模型 ${model} 被拒绝：${error?.message ?? "当前套餐无权使用该模型"}`, {
+        status: 403,
+        code: error?.code || CODES.invalidRequest,
+        phase: "model-select",
+      })
+      err.keepSession = true
+      throw err
+    }
+    throw error
   }
 }
 
@@ -457,6 +463,16 @@ function authExpired(error, siteName) {
 }
 
 function upstreamError(error, siteName) {
+  if (error?.keepSession && Number(error?.status) === 403) {
+    return json(403, {
+      error: {
+        message: String(error?.message ?? "当前账号无权使用所选模型"),
+        type: "upstream_error",
+        code: CODES.invalidRequest,
+        status: 403,
+      },
+    })
+  }
   if (isAuthFailure(error)) return authExpired(error, siteName)
   const message = String(error?.message ?? error)
   const { status, code } = classifyError(error)
