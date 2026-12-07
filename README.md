@@ -49,6 +49,7 @@ magpie plugin login today-global  # 国际站（today.ai）
 - **双端浏览器一键登录**：调用本机 Chrome / Edge / Chromium / Brave 独立临时窗口完成官方登录，通过本机 `127.0.0.1` CDP `Storage.getCookies` 提取 HttpOnly 会话 Cookie（国际站可直接 Google / Apple 登录），用完自动关窗并删除临时目录；
 - **双端原生验证码登录**：国内站支持手机号短信验证码（`code` 字段）；国际站支持邮箱验证码（`email-otp`，`otp` 字段），同时两端支持 Cookie 自动续期与并发换票去重；
 - **按会话任务隔离与首轮 `system` 保留（默认开启）**：每个 magpie session 映射独立的 Today task conversation，首轮自动带入 `system` / `developer` 指令，不污染主会话（可用 `isolation: "main"` 关闭）；
+- **双端原生工具调用（Device Tools / Function Calling）**：请求携带 OpenAI `tools[]` 时，自动按站点与账号注册/复用 connector 设备并在 WS 握手后上报工具目录；收到 `invocation.request` 后挂起当前 run、返回标准 `tool_calls`（流式与非流式及多步链式工具调用均支持），Agent 回传 `role: "tool"` 结果后沿同一条 WebSocket 续跑完成回答（可用 `tools: false` 关闭）；
 - **思考过程透传**：将 Today 返回的思考过程自动透传为标准 `reasoning_content`（流式与非流式均支持，可用 `reasoning: false` 关闭）；
 - **图片附件上传**：仅接受 `data:image/*;base64,...` 数据 URL 上传至 `/v1/files`（绝不拉取远程或局域网 HTTP URL，彻底杜绝 SSRF）；
 - **实时模型目录与可靠切档（v2 + v1 双协议兼容）**：优先从 `/v1/model-services/catalog` 与 `/v1/model-services/selection` 拉取账号全部官方及自定义模型（自动兼容国际站 `today.ai` v2 目录，不可用时无缝回退 `/v1/pricing/status`）；按账号持锁串行完成「切档 `PUT` → 发消息 `POST`」，消除并发串模，切档被拒时直接报错不静默顶替；限流 `429` 自动透传 `Retry-After`；
@@ -84,8 +85,8 @@ magpie plugin login today-global  # 国际站（today.ai）
 ## 插件选项与环境变量
 
 ```sh
-magpie plugin options today '{"isolation":"task","attachments":true,"reasoning":true,"contextWindow":200000}'
-magpie plugin options today-global '{"isolation":"task","attachments":true,"reasoning":true,"contextWindow":200000}'
+magpie plugin options today '{"isolation":"task","attachments":true,"reasoning":true,"tools":true,"contextWindow":200000}'
+magpie plugin options today-global '{"isolation":"task","attachments":true,"reasoning":true,"tools":true,"contextWindow":200000}'
 ```
 
 | 选项 | 默认值 | 说明 |
@@ -93,6 +94,7 @@ magpie plugin options today-global '{"isolation":"task","attachments":true,"reas
 | `isolation` | `"task"` | `"task"` 为每 session 独立任务会话（首轮自动带入 `system` 指令）；`"main"` 共用账号主会话 |
 | `attachments` | `true` | 是否上传 `data:image/*` 附件并声明图片输入能力 |
 | `reasoning` | `true` | 是否将 Today 思考过程透传为标准 `reasoning_content`（流式与非流式均支持） |
+| `tools` | `true` | 是否开启双端原生设备工具调用（`toolcall: true`，支持 OpenAI `tools[]` / `tool_calls`） |
 | `contextWindow` | `200000` | 声明给 agent 的上下文窗口（Today 单条消息硬限 1 MiB） |
 
 环境变量覆盖（可选）：
@@ -103,15 +105,16 @@ magpie plugin options today-global '{"isolation":"task","attachments":true,"reas
 ## 开发与测试
 
 ```sh
-npm test       # 离线单元 + 契约 + 双端端到端测试（40 项）
+npm test       # 离线单元 + 契约 + 双端端到端 + 工具调用测试（43 项）
 npm run probe  # 对 todayai.cn 与 today.ai 真 API 探测端点与验证码字段语义（无需账号）
 ```
 
 ## 致谢
 
-本项目的协议梳理、双端组织与社区规范参考并致敬以下开源项目：
+本项目的协议梳理、双端组织、设备工具调用与社区规范参考并致敬以下开源项目：
 
 - [Souitou-iop/magpie-plugin-today-auth](https://github.com/Souitou-iop/magpie-plugin-today-auth)：Today AI（`todayai.cn`）canonical 消息协议、设备注册、任务会话隔离、图片附件上传、额度窗口映射与手机号验证码登录实现。
+- [Cheyenne-xu/magpie-plugin-today-auth](https://github.com/Cheyenne-xu/magpie-plugin-today-auth)：Today AI connector 设备侧工具调用协议（`/registry/devices/{id}/tools` 与 WS `invocation.request` / `invocation.result` 挂起续跑机制）。
 - [magpie-community/plugins · workbuddy](https://github.com/magpie-community/plugins/tree/main/packages/workbuddy)：Magpie 社区一包双端（国内站 + 国际站）插件架构、OpenCode 1.x / 2.x 兼容入口及社区合规实践。
 
 ---
@@ -130,7 +133,7 @@ npm run probe  # 对 todayai.cn 与 today.ai 真 API 探测端点与验证码字
 
 ### Highlights
 - Cross-platform pure Node ESM (0 runtime dependencies): macOS, Windows (verified), and Linux.
-- Real WebSocket streaming with HTTP polling fallback, per-session task isolation (no `message-deletions`), first-turn `system` prompt preservation, `reasoning_content` passthrough, `data:image/*`-only attachments (no remote URL SSRF), serialized per-account model switching (`PUT` + `POST` lock), `429 Retry-After` forwarding, and full quota breakdown reporting.
+- Real WebSocket streaming with HTTP polling fallback, **dual-site native tool calling (device tools / OpenAI `tool_calls` for both streaming & non-streaming, including multi-step tool loops)**, per-session task isolation (no `message-deletions`), first-turn `system` prompt preservation, `reasoning_content` passthrough, `data:image/*`-only attachments (no remote URL SSRF), serialized per-account model switching (`PUT` + `POST` lock), `429 Retry-After` forwarding, and full quota breakdown reporting.
 - Shares the same account quota pool with `hub-today` / `hub-today-intl` if `magpie-providers-hub` is also installed.
 
 ## License

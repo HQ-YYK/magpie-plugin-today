@@ -332,15 +332,17 @@ export function chunkFrame({ id, model, created, delta, finishReason = null, usa
 
 export const SSE_DONE = "data: [DONE]\n\n"
 
-export function completionFrame({ id, model, created, text, reasoning = "", usage }) {
-  const message = { role: "assistant", content: text }
+export function completionFrame({ id, model, created, text, reasoning = "", toolCalls = null, finishReason, usage }) {
+  const hasTools = Array.isArray(toolCalls) && toolCalls.length > 0
+  const message = { role: "assistant", content: hasTools && !text ? null : text }
   if (reasoning) message.reasoning_content = reasoning
+  if (hasTools) message.tool_calls = toolCalls
   return {
     id,
     object: "chat.completion",
     created,
     model,
-    choices: [{ index: 0, message, finish_reason: "stop" }],
+    choices: [{ index: 0, message, finish_reason: finishReason || (hasTools ? "tool_calls" : "stop") }],
     usage,
   }
 }
@@ -362,6 +364,7 @@ export function buildModelRow({
   contextWindow = 200_000,
   attachments = true,
   reasoning = true,
+  tools = true,
 }) {
   return {
     id,
@@ -374,7 +377,7 @@ export function buildModelRow({
     capabilities: {
       temperature: false,
       reasoning: Boolean(reasoning),
-      toolcall: false,
+      toolcall: Boolean(tools),
       attachment: Boolean(attachments),
       input: { text: true, image: Boolean(attachments), audio: false, video: false, pdf: false },
       output: { text: true },
@@ -385,7 +388,7 @@ export function buildModelRow({
 /** 未登录 / 拉目录失败时的站点兜底静态模型表 */
 export function staticModels(
   site = SITES.cn,
-  { npm = NPM, contextWindow = 200_000, attachments = true, reasoning = true } = {},
+  { npm = NPM, contextWindow = 200_000, attachments = true, reasoning = true, tools = true } = {},
 ) {
   const s = site ?? SITES.cn
   const id = s.fallbackModelId || "today"
@@ -399,6 +402,7 @@ export function staticModels(
       contextWindow,
       attachments,
       reasoning,
+      tools,
     }),
   }
 }

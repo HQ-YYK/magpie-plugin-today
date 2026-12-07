@@ -20,6 +20,7 @@ export async function startMockToday({
   replyState = "completed",
   thinkingText = "",
   rateLimitRetryAfter = "",
+  toolCallScript = null,
 } = {}) {
   const isGlobal = siteKey === "global"
   const state = {
@@ -28,7 +29,12 @@ export async function startMockToday({
     uploads: [],
     tasks: 0,
     deviceId: `mock_device_${siteKey}`,
+    connectorDeviceId: `mock_connector_${siteKey}`,
     registeredMachines: [],
+    registeredDevices: [],
+    toolCatalogPuts: [],
+    invocationAcks: [],
+    invocationResults: [],
     sentPhoneOtps: [],
     sentEmailOtps: [],
     tokenRequests: [],
@@ -45,6 +51,7 @@ export async function startMockToday({
     hellos: [],
     acks: [],
   }
+  let activeToolRun = null
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1")
@@ -298,7 +305,15 @@ export async function startMockToday({
     if (req.method === "POST" && url.pathname === "/registry/devices") {
       if (!body?.clientMachineId) return json(400, { code: "invalid_request", message: "clientMachineId required" })
       state.registeredMachines.push(body.clientMachineId)
-      return json(200, { device: { id: state.deviceId }, created: state.registeredMachines.length === 1 })
+      state.registeredDevices.push(body)
+      const isConnector = String(body?.clientType ?? "").includes("connector")
+      const id = isConnector ? state.connectorDeviceId : state.deviceId
+      return json(200, { device: { id }, created: state.registeredMachines.length === 1 })
+    }
+
+    if (req.method === "PUT" && /^\/registry\/devices\/[^/]+\/tools$/.test(url.pathname)) {
+      state.toolCatalogPuts.push({ path: url.pathname, body })
+      return json(200, { success: true, code: "common.ok", data: { count: body?.tools?.length ?? 0 } })
     }
 
     if (req.method === "PUT" && url.pathname === "/v1/pricing/model-option") {
@@ -402,7 +417,80 @@ export async function startMockToday({
       }
       state.history.push(finalMsg)
 
-      if (state.sockets.size > 0) {
+      if (state.sockets.size > 0 && Array.isArray(toolCallScript) && toolCallScript.length > 0) {
+        const steps = [...toolCallScript]
+        const dispatchNextTool = () => {
+          const step = steps.shift()
+          if (!step) return false
+          setTimeout(() => {
+            if (step.thinkingBefore) {
+              const thinkFrame = {
+                type: "event.push",
+                id: `ev_think_${randomUUID()}`,
+                seq: 1,
+                timestamp: new Date().toISOString(),
+                payload: {
+                  event: "chat.message_updated.v2",
+                  data: {
+                    message: {
+                      ...finalMsg,
+                      state: "in_progress",
+                      isFinal: false,
+                      body: {
+                        parts: [{ messageType: "turn", content: { text: [step.thinkingBefore], presentation: "thinking" } }],
+                      },
+                    },
+                  },
+                },
+              }
+              for (const sock of state.sockets) sock.sendJson(thinkFrame)
+            }
+            setTimeout(() => {
+              const reqFrame = {
+                type: "invocation.request",
+                id: `inv_frame_${randomUUID()}`,
+                seq: 2,
+                timestamp: new Date().toISOString(),
+                invocationId: step.invocationId,
+                capabilityId: step.capabilityId,
+                args: step.args ?? {},
+              }
+              for (const sock of state.sockets) sock.sendJson(reqFrame)
+            }, 15)
+          }, 15)
+          return true
+        }
+        activeToolRun = {
+          clientMessageId,
+          finalMsg,
+          results: [],
+          dispatchNextTool,
+          finishWithResults() {
+            const summary = `工具结果：${this.results.join(" | ")}`
+            setTimeout(() => {
+              const frame = {
+                type: "event.push",
+                id: `ev_done_${randomUUID()}`,
+                seq: 99,
+                timestamp: new Date().toISOString(),
+                payload: {
+                  event: "chat.message_ready.v2",
+                  data: {
+                    message: {
+                      ...finalMsg,
+                      state: "completed",
+                      isFinal: true,
+                      body: { parts: [{ messageType: "turn", content: { text: [summary] } }] },
+                    },
+                  },
+                },
+              }
+              for (const sock of state.sockets) sock.sendJson(frame)
+            }, 15)
+          },
+        }
+        dispatchNextTool()
+      } else if (state.sockets.size > 0) {
         let acc = []
         replyText.forEach((piece, idx) => {
           setTimeout(() => {
@@ -553,6 +641,18 @@ export async function startMockToday({
             })
           } else if (msg.type === "client.received") {
             state.acks.push(msg)
+          } else if (msg.type === "invocation.ack") {
+            state.invocationAcks.push(msg)
+          } else if (msg.type === "invocation.result") {
+            state.invocationResults.push(msg)
+            if (activeToolRun) {
+              activeToolRun.results.push(String(msg.data ?? ""))
+              if (!activeToolRun.dispatchNextTool()) {
+                const doneRun = activeToolRun
+                activeToolRun = null
+                doneRun.finishWithResults()
+              }
+            }
           }
         } catch {
           // ignore

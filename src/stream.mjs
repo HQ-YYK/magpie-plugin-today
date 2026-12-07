@@ -10,6 +10,7 @@ import {
 } from "./sites.mjs"
 import { appendMessage, fetchHistory, fetchWsTicket, isAuthFailure } from "./http.mjs"
 import { conversationOf, forgetConversation, rememberConversation } from "./sessions.mjs"
+import { syncToolCatalog } from "./device-tools.mjs"
 import { bodyForPrompt, deltaOf, isMessageDone, isReplyTo, textOfMessage } from "./pure.mjs"
 
 const WS_GLOBAL = () => globalThis.WebSocket
@@ -17,6 +18,7 @@ const WS_GLOBAL = () => globalThis.WebSocket
 export const TEXT = "text"
 export const DONE = "done"
 export const ERROR = "error"
+export const TOOL = "tool"
 
 export async function* streamReply({
   site = SITES.cn,
@@ -32,6 +34,8 @@ export async function* streamReply({
   isolation = "task",
   sessionKey = "",
   accountKey = "",
+  toolCatalog = [],
+  toolSyncDelayMs = 1_200,
   signal,
   idleTimeoutMs = IDLE_TIMEOUT_MS,
   beforeSend = null,
@@ -61,6 +65,20 @@ export async function* streamReply({
     let wsFailure = null
     try {
       socket = await openCloudSocket({ site: s, token, deviceId, signal: local.signal, log })
+      // 工具目录必须在 device.hello → cloud.hello_ack 之后上报，服务端才会纳入本次 run
+      if (toolCatalog.length > 0) {
+        const synced = await syncToolCatalog({
+          site: s,
+          token,
+          deviceId,
+          entries: toolCatalog,
+          signal: local.signal,
+          log,
+        })
+        if (synced && toolSyncDelayMs > 0) {
+          await sleep(toolSyncDelayMs, local.signal)
+        }
+      }
     } catch (error) {
       wsFailure = error
       if (local.signal.aborted) throw error
@@ -354,6 +372,41 @@ async function* pumpSocket(socket, { clientMessageId, state, idleTimeoutMs, sign
     }
     lastEventAt = Date.now()
 
+    if (frame.type === "invocation.request") {
+      const invocationId = typeof frame.invocationId === "string" ? frame.invocationId : ""
+      const capabilityId = typeof frame.capabilityId === "string" ? frame.capabilityId : ""
+      if (!invocationId || !capabilityId) continue
+      const invocationSeq = typeof frame.seq === "number" ? frame.seq : null
+      ackInvocation(socket, invocationId, invocationSeq, frame.id, frame.timestamp)
+      const args = frame.args && typeof frame.args === "object" ? frame.args : {}
+      yield {
+        type: TOOL,
+        toolCallId: `call_${invocationId}`,
+        name: capabilityId,
+        arguments: args,
+        respond(result) {
+          socket.send({
+            type: "invocation.result",
+            invocationId,
+            success: true,
+            data: typeof result === "string" ? result : JSON.stringify(result ?? null),
+          })
+        },
+        fail(error) {
+          socket.send({
+            type: "invocation.result",
+            invocationId,
+            success: false,
+            error: {
+              code: String(error?.code ?? "INVOCATION_FAILED"),
+              message: String(error?.message ?? error ?? "工具执行失败"),
+            },
+          })
+        },
+      }
+      continue
+    }
+
     if (frame.type === "event.push") {
       ackFrame(socket, frame)
       const payload = frame.payload ?? {}
@@ -409,6 +462,17 @@ async function* pumpSocket(socket, { clientMessageId, state, idleTimeoutMs, sign
       return
     }
   }
+}
+
+function ackInvocation(socket, invocationId, seq, frameId, frameTimestamp) {
+  socket.send({ type: "invocation.ack", invocationId })
+  socket.send({
+    type: "client.received",
+    originId: typeof frameId === "string" ? frameId : invocationId,
+    originType: "invocation.request",
+    ...(typeof seq === "number" ? { originSeq: seq } : {}),
+    ...(typeof frameTimestamp === "string" ? { originTimestamp: frameTimestamp } : {}),
+  })
 }
 
 function ackFrame(socket, frame) {

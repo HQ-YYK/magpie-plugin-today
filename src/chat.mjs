@@ -25,7 +25,16 @@ import {
 } from "./pure.mjs"
 import { isFresh, loadAccountCatalog, optionEntryForModel, rememberOptions } from "./catalog.mjs"
 import { conversationOf } from "./sessions.mjs"
-import { DONE, ERROR, streamReply, TEXT } from "./stream.mjs"
+import { DONE, ERROR, streamReply, TEXT, TOOL } from "./stream.mjs"
+import {
+  ensureConnectorDevice,
+  forgetPendingRun,
+  lastToolMessage,
+  rememberPendingRun,
+  resetDeviceToolsState,
+  takePendingRun,
+  toToolCatalog,
+} from "./device-tools.mjs"
 
 export const CODES = Object.freeze({
   signInRequired: "sign_in_required",
@@ -80,6 +89,7 @@ export function resetChatState() {
   currentModeByAccount.clear()
   modeLocks.clear()
   conversationCache.clear()
+  resetDeviceToolsState()
 }
 
 function serializeByAccount(scope, fn) {
@@ -137,6 +147,8 @@ export async function chatFetch({
   isolation = "task",
   attachments = true,
   reasoning = true,
+  tools = true,
+  toolSyncDelayMs = 1_200,
   log = () => {},
 }) {
   const s = resolveSite(site, overrides)
@@ -177,7 +189,58 @@ export async function chatFetch({
 
   const acct = accountKey || deviceId
   const reqHeaders = request ? request.headers : new Headers(init?.headers ?? {})
-  const sessionKey = String(reqHeaders.get("x-today-session") ?? "").slice(0, 128)
+  const headerSession = String(reqHeaders.get("x-today-session") ?? "").slice(0, 128)
+  const toolEntries = tools ? toToolCatalog(payload.tools) : []
+  const sessionKey =
+    headerSession || (toolEntries.length > 0 ? `acct-${String(acct || "today").slice(0, 32)}` : "")
+  const created = Math.floor(Date.now() / 1000)
+  const id = `chatcmpl-${randomUUID().replaceAll("-", "").slice(0, 24)}`
+
+  // 续跑：agent 回传 role:"tool" 工具结果，发回 invocation.result 后同一条 run 继续输出
+  if (tools) {
+    const toolMessage = lastToolMessage(messages)
+    const pendingRun = toolMessage
+      ? takePendingRun({
+          siteId: s.id,
+          sessionKey,
+          toolCallId: String(toolMessage.tool_call_id ?? ""),
+        })
+      : null
+    if (pendingRun && toolMessage) {
+      clearTimeout(timer)
+      const content =
+        typeof toolMessage.content === "string" ? toolMessage.content : JSON.stringify(toolMessage.content ?? null)
+      try {
+        pendingRun.respond(content)
+        log(`${s.name} 工具结果已回传，继续同一条 run`, "debug")
+      } catch (error) {
+        pendingRun.cleanup?.()
+        return upstreamError(error, s.name)
+      }
+      const resumeCtx = {
+        iterator: pendingRun.iterator,
+        first: null,
+        resuming: true,
+        site: s,
+        sessionKey,
+        id,
+        model,
+        created,
+        prompt: "",
+        reasoning,
+        includeUsage,
+        timer: pendingRun.timer,
+        controller: pendingRun.controller,
+        signal: callerSignal
+          ? anySignal([callerSignal, pendingRun.controller.signal], pendingRun.controller)
+          : pendingRun.controller.signal,
+        log,
+      }
+      if (!wantStream) return respondWhole(resumeCtx)
+      return streamResponse(resumeCtx)
+    }
+  }
+
   const isFirstTurn = isolation === "main" || !sessionKey || !conversationOf(acct, sessionKey, s.id)
 
   const prompt = truncate(
@@ -210,17 +273,28 @@ export async function chatFetch({
 
   const scope = `${s.id}\n${acct}`
 
-  try {
-    deviceId = await ensureRegisteredDevice({ site: s, token, deviceId, signal })
-  } catch {
-    // 注册失败保留原 deviceId，轮询兜底
+  if (toolEntries.length > 0) {
+    try {
+      deviceId = await ensureConnectorDevice({ site: s, token, accountKey: acct, signal, log })
+    } catch (error) {
+      log(`${s.name} connector 设备不可用，回退普通对话：${error?.message ?? error}`, "warning")
+      try {
+        deviceId = await ensureRegisteredDevice({ site: s, token, deviceId, signal })
+      } catch {
+        // 保留原 deviceId
+      }
+    }
+  } else {
+    try {
+      deviceId = await ensureRegisteredDevice({ site: s, token, deviceId, signal })
+    } catch {
+      // 注册失败保留原 deviceId，轮询兜底
+    }
   }
 
   const conversationId = await resolveConversation({ site: s, token, deviceId, mainConversationId })
 
   const clientMessageId = randomUUID()
-  const created = Math.floor(Date.now() / 1000)
-  const id = `chatcmpl-${randomUUID().replaceAll("-", "").slice(0, 24)}`
 
   const iterator = streamReply({
     site: s,
@@ -233,6 +307,8 @@ export async function chatFetch({
     isolation,
     sessionKey,
     accountKey: acct,
+    toolCatalog: toolEntries,
+    toolSyncDelayMs,
     signal,
     serializeSend: (fn) => serializeByAccount(scope, fn),
     beforeSend: () => ensureModeUnlocked({ site: s, token, deviceId, model, accountKey: acct, scope, signal, log }),
@@ -240,30 +316,19 @@ export async function chatFetch({
   })
 
   if (!wantStream) {
-    try {
-      let text = ""
-      let thinkingText = ""
-      for await (const event of iterator) {
-        if (event.type === TEXT) {
-          if (event.kind === "thinking") {
-            if (reasoning) thinkingText += event.text
-          } else {
-            text += event.text
-          }
-        }
-        if (event.type === ERROR) return upstreamError(event.error, s.name)
-      }
-      const usage = {
-        prompt_tokens: estimateTokens(prompt),
-        completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
-        total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
-      }
-      return json(200, completionFrame({ id, model, created, text, reasoning: thinkingText, usage }))
-    } catch (error) {
-      return upstreamError(error, s.name)
-    } finally {
-      clearTimeout(timer)
-    }
+    return respondWhole({
+      iterator,
+      site: s,
+      sessionKey,
+      id,
+      model,
+      created,
+      prompt,
+      reasoning,
+      timer,
+      controller,
+      signal,
+    })
   }
 
   let first
@@ -282,7 +347,145 @@ export async function chatFetch({
     return upstreamError(first.value.error, s.name)
   }
 
+  return streamResponse({
+    iterator,
+    first,
+    resuming: false,
+    site: s,
+    sessionKey,
+    id,
+    model,
+    created,
+    prompt,
+    reasoning,
+    includeUsage,
+    timer,
+    controller,
+    signal,
+    log,
+  })
+}
+
+function suspendRun({ site, sessionKey, iterator, pendingTool, timer, controller }) {
+  const run = {
+    iterator,
+    respond: pendingTool.respond,
+    fail: pendingTool.fail,
+    toolCallId: pendingTool.toolCallId,
+    timer,
+    controller,
+    abort() {
+      clearTimeout(timer)
+      controller.abort(new Error("pending run closed"))
+      iterator.return?.()
+    },
+    cleanup() {
+      forgetPendingRun(run)
+      clearTimeout(timer)
+      iterator.return?.()
+    },
+  }
+  rememberPendingRun({ siteId: site.id, sessionKey, run })
+  controller.signal.addEventListener(
+    "abort",
+    () => {
+      forgetPendingRun(run)
+      clearTimeout(timer)
+      iterator.return?.()
+    },
+    { once: true },
+  )
+  return run
+}
+
+function toolCallPayload(pendingTool, includeIndex = false) {
+  return {
+    ...(includeIndex ? { index: 0 } : {}),
+    id: pendingTool.toolCallId,
+    type: "function",
+    function: {
+      name: pendingTool.name,
+      arguments: JSON.stringify(pendingTool.arguments ?? {}),
+    },
+  }
+}
+
+async function respondWhole({ iterator, site, sessionKey, id, model, created, prompt, reasoning, timer, controller, signal }) {
+  let pendingTool = null
+  try {
+    let text = ""
+    let thinkingText = ""
+    while (true) {
+      if (signal?.aborted) break
+      const step = await iterator.next()
+      if (step.done) break
+      const event = step.value
+      if (event?.type === TEXT) {
+        if (event.kind === "thinking") {
+          if (reasoning) thinkingText += event.text
+        } else {
+          text += event.text
+        }
+      } else if (event?.type === TOOL) {
+        pendingTool = event
+        break
+      } else if (event?.type === DONE) {
+        break
+      } else if (event?.type === ERROR) {
+        return upstreamError(event.error, site.name)
+      }
+    }
+    const usage = {
+      prompt_tokens: estimateTokens(prompt),
+      completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
+      total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
+    }
+    if (pendingTool) {
+      suspendRun({ site, sessionKey, iterator, pendingTool, timer, controller })
+      return json(
+        200,
+        completionFrame({
+          id,
+          model,
+          created,
+          text,
+          reasoning: thinkingText,
+          toolCalls: [toolCallPayload(pendingTool, false)],
+          finishReason: "tool_calls",
+          usage,
+        }),
+      )
+    }
+    return json(200, completionFrame({ id, model, created, text, reasoning: thinkingText, usage }))
+  } catch (error) {
+    return upstreamError(error, site.name)
+  } finally {
+    if (!pendingTool) {
+      clearTimeout(timer)
+      iterator.return?.()
+    }
+  }
+}
+
+function streamResponse({
+  iterator,
+  first,
+  resuming = false,
+  site,
+  sessionKey = "",
+  id,
+  model,
+  created,
+  prompt,
+  reasoning = true,
+  includeUsage = true,
+  timer,
+  controller,
+  signal,
+  log = () => {},
+}) {
   const encoder = new TextEncoder()
+  let suspended = false
   const stream = new ReadableStream({
     async start(streamController) {
       const push = (chunk) => {
@@ -293,10 +496,11 @@ export async function chatFetch({
           return false
         }
       }
-      push(chunkFrame({ id, model, created, delta: { role: "assistant", content: "" } }))
+      if (!resuming) push(chunkFrame({ id, model, created, delta: { role: "assistant", content: "" } }))
       let text = ""
       let thinkingText = ""
       let finished = false
+      let pendingTool = null
       const handle = (event) => {
         if (event?.type === "notice") {
           log(`服务端提示：${event.message}`, "debug")
@@ -311,6 +515,10 @@ export async function chatFetch({
           text += event.text
           return push(chunkFrame({ id, model, created, delta: { content: event.text } }))
         }
+        if (event?.type === TOOL) {
+          pendingTool = event
+          return false
+        }
         if (event?.type === DONE) {
           finished = true
           return false
@@ -322,34 +530,54 @@ export async function chatFetch({
         return true
       }
       try {
-        if (handle(first.value)) {
-          for await (const event of iterator) {
+        if (!first || handle(first.value)) {
+          // 必须用 iterator.next() 而非 for-await + break：
+          // break 会触发 iterator.return()，在收到 TOOL 挂起时误关 WebSocket。
+          while (true) {
             if (signal.aborted) break
-            if (!handle(event)) break
+            const step = await iterator.next()
+            if (step.done) break
+            if (!handle(step.value)) break
           }
         }
       } catch (error) {
         push(sseErrorFrame(error))
       } finally {
-        clearTimeout(timer)
-        if (finished) {
-          if (includeUsage) {
-            push(
-              chunkFrame({
-                id,
-                model,
-                created,
-                delta: {},
-                usage: {
-                  prompt_tokens: estimateTokens(prompt),
-                  completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
-                  total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
-                },
-              }),
-            )
-          }
-          push(chunkFrame({ id, model, created, delta: {}, finishReason: "stop" }))
+        if (pendingTool) {
+          suspended = true
+          suspendRun({ site, sessionKey, iterator, pendingTool, timer, controller })
+          push(
+            chunkFrame({
+              id,
+              model,
+              created,
+              delta: { tool_calls: [toolCallPayload(pendingTool, true)] },
+            }),
+          )
+          push(chunkFrame({ id, model, created, delta: {}, finishReason: "tool_calls" }))
           push(SSE_DONE)
+        } else {
+          clearTimeout(timer)
+          if (finished) {
+            if (includeUsage) {
+              push(
+                chunkFrame({
+                  id,
+                  model,
+                  created,
+                  delta: {},
+                  usage: {
+                    prompt_tokens: estimateTokens(prompt),
+                    completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
+                    total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
+                  },
+                }),
+              )
+            }
+            push(chunkFrame({ id, model, created, delta: {}, finishReason: "stop" }))
+            push(SSE_DONE)
+          }
+          iterator.return?.()
         }
         try {
           streamController.close()
@@ -359,6 +587,7 @@ export async function chatFetch({
       }
     },
     cancel() {
+      if (suspended) return
       clearTimeout(timer)
       controller.abort(new Error("client closed"))
       iterator.return?.()
@@ -372,7 +601,7 @@ export async function chatFetch({
       "cache-control": "no-cache",
       connection: "keep-alive",
       "x-today-model": model,
-      "x-today-site": s.key,
+      "x-today-site": site.key,
     },
   })
 }

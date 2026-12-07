@@ -234,6 +234,10 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
     isolation: options?.isolation === "main" ? "main" : "task",
     attachments: options?.attachments !== false,
     reasoning: options?.reasoning !== false,
+    tools: options?.tools !== false,
+    toolSyncDelayMs: Number.isFinite(Number(options?.toolSyncDelayMs))
+      ? Math.max(0, Number(options.toolSyncDelayMs))
+      : 1_200,
     contextWindow: Number(options?.contextWindow) > 0 ? Math.floor(Number(options.contextWindow)) : 200_000,
   }
 
@@ -253,6 +257,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
       contextWindow: settings.contextWindow,
       attachments: settings.attachments,
       reasoning: settings.reasoning,
+      tools: settings.tools,
     })
 
   return {
@@ -333,6 +338,8 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
               isolation: settings.isolation,
               attachments: settings.attachments,
               reasoning: settings.reasoning,
+              tools: settings.tools,
+              toolSyncDelayMs: settings.toolSyncDelayMs,
               log,
             })
 
@@ -406,6 +413,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
               contextWindow: settings.contextWindow,
               attachments: settings.attachments,
               reasoning: settings.reasoning,
+              tools: settings.tools,
             })
           }
           log(
