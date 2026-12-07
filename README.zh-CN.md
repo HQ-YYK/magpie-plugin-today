@@ -13,7 +13,7 @@
 [![npm](https://img.shields.io/npm/v/magpie-plugin-today?label=npm&color=111111)](https://www.npmjs.com/package/magpie-plugin-today) [![Stars](https://img.shields.io/github/stars/HQ-YYK/magpie-plugin-today?style=flat&color=111111)](https://github.com/HQ-YYK/magpie-plugin-today/stargazers) [![Node](https://img.shields.io/badge/node-%3E%3D22.19-111111)](package.json) [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)<br>
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white) ![Windows](https://img.shields.io/badge/Windows-0078D4?logo=windows&logoColor=white) ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) ![OpenCode](https://img.shields.io/badge/OpenCode-1.x%20%2F%202.x-111111)
 
-**[快速开始](#快速开始)** &nbsp;·&nbsp; **[双端供应商](#双端供应商)** &nbsp;·&nbsp; **[核心能力](#核心能力)** &nbsp;·&nbsp; **[隐私与安全](#隐私与安全)** &nbsp;·&nbsp; **[选项与环境变量](#选项与环境变量)** &nbsp;·&nbsp; [English](README.md) · **简体中文**
+**[快速开始](#快速开始)** &nbsp;·&nbsp; **[双端供应商](#双端供应商)** &nbsp;·&nbsp; **[核心能力](#核心能力)** &nbsp;·&nbsp; **[隐私与安全](#隐私与安全)** &nbsp;·&nbsp; **[更新日志](CHANGELOG.md)** &nbsp;·&nbsp; [English](README.md) · **简体中文**
 
 </div>
 

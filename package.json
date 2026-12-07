@@ -13,6 +13,8 @@
     "opencode2.mjs",
     "src",
     "README.md",
+    "README.zh-CN.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "keywords": [

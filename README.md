@@ -13,7 +13,7 @@ and dual-site native tool calling (`tool_calls`) — with zero runtime dependenc
 [![npm](https://img.shields.io/npm/v/magpie-plugin-today?label=npm&color=111111)](https://www.npmjs.com/package/magpie-plugin-today) [![Stars](https://img.shields.io/github/stars/HQ-YYK/magpie-plugin-today?style=flat&color=111111)](https://github.com/HQ-YYK/magpie-plugin-today/stargazers) [![Node](https://img.shields.io/badge/node-%3E%3D22.19-111111)](package.json) [![License](https://img.shields.io/badge/license-MIT-111111)](LICENSE)<br>
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white) ![Windows](https://img.shields.io/badge/Windows-0078D4?logo=windows&logoColor=white) ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black) ![OpenCode](https://img.shields.io/badge/OpenCode-1.x%20%2F%202.x-111111)
 
-**[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Providers](#providers)** &nbsp;·&nbsp; **[What It Does](#what-it-does)** &nbsp;·&nbsp; **[Privacy](#privacy--security)** &nbsp;·&nbsp; **[Options](#options--environment)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
+**[Quick Start](#quick-start)** &nbsp;·&nbsp; **[Providers](#providers)** &nbsp;·&nbsp; **[What It Does](#what-it-does)** &nbsp;·&nbsp; **[Privacy](#privacy--security)** &nbsp;·&nbsp; **[Changelog](CHANGELOG.md)** &nbsp;·&nbsp; **English** · [简体中文](README.zh-CN.md)
 
 </div>
 
