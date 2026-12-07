@@ -5,6 +5,7 @@ import { createServer } from "node:http"
 import { after, before, test } from "node:test"
 
 import { createTodayPlugin } from "../index.mjs"
+import { TokenKeeper } from "../src/auth.mjs"
 import { chatFetch, resetChatState } from "../src/chat.mjs"
 import { resetCatalog } from "../src/catalog.mjs"
 import { resetRegisteredDevices } from "../src/http.mjs"
@@ -414,5 +415,150 @@ test("SSRF 防护：http(s)/127.0.0.1 图片 URL 绝不发起拉取或上传", a
     await mock.close()
     honeypot.closeAllConnections?.()
     await new Promise((resolve) => honeypot.close(resolve))
+  }
+})
+
+test("思考过程透传（reasoning_content）：流式与非流式均支持，且可关闭", async () => {
+  const mock = await startMockToday({
+    siteKey: "global",
+    withWebSocket: true,
+    thinkingText: "先分析问题",
+    replyText: ["最终", "结论"],
+  })
+  try {
+    // 非流式开启 reasoning
+    const r1 = await chatFetch({
+      site: SITES.global,
+      overrides: mock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: false, messages: [{ role: "user", content: "q1" }] }),
+      },
+      token: "jwt-reason",
+      deviceId: "web_reason",
+      accountKey: "acct-reason",
+      reasoning: true,
+    })
+    const j1 = await r1.json()
+    assert.equal(j1.choices[0].message.reasoning_content, "先分析问题")
+    assert.equal(j1.choices[0].message.content, "最终结论")
+
+    // 流式开启 reasoning
+    const r2 = await chatFetch({
+      site: SITES.global,
+      overrides: mock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: true, messages: [{ role: "user", content: "q2" }] }),
+      },
+      token: "jwt-reason",
+      deviceId: "web_reason",
+      accountKey: "acct-reason",
+      reasoning: true,
+    })
+    const rawSse = await r2.text()
+    assert.match(rawSse, /"reasoning_content":"先分析问题"/)
+    assert.equal(sseText(rawSse), "最终结论")
+
+    // 关闭 reasoning 时不透传
+    const r3 = await chatFetch({
+      site: SITES.global,
+      overrides: mock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: false, messages: [{ role: "user", content: "q3" }] }),
+      },
+      token: "jwt-reason",
+      deviceId: "web_reason",
+      accountKey: "acct-reason",
+      reasoning: false,
+    })
+    const j3 = await r3.json()
+    assert.equal("reasoning_content" in j3.choices[0].message, false)
+  } finally {
+    await mock.close()
+  }
+})
+
+test("首轮保留 system 提示词，同会话第二轮不重复拼接；429 透传 Retry-After；TokenKeeper 并发换票去重", async () => {
+  const mock = await startMockToday({ siteKey: "cn", withWebSocket: true, replyText: ["ok"] })
+  try {
+    const msgs = [
+      { role: "system", content: "你是严谨的架构师" },
+      { role: "user", content: "第一问" },
+    ]
+    await chatFetch({
+      site: SITES.cn,
+      overrides: mock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-today-session": "sess-sys-1" },
+        body: JSON.stringify({ model: "glm-5.4", stream: false, messages: msgs }),
+      },
+      token: "jwt-sys",
+      deviceId: "web_sys",
+      accountKey: "acct-sys",
+    })
+    assert.match(mock.state.postedWithMode.at(-1).text, /你是严谨的架构师[\s\S]*第一问/)
+
+    // 第二轮不再重复拼 system
+    await chatFetch({
+      site: SITES.cn,
+      overrides: mock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-today-session": "sess-sys-1" },
+        body: JSON.stringify({
+          model: "glm-5.4",
+          stream: false,
+          messages: [...msgs, { role: "assistant", content: "ok" }, { role: "user", content: "第二问" }],
+        }),
+      },
+      token: "jwt-sys",
+      deviceId: "web_sys",
+      accountKey: "acct-sys",
+    })
+    assert.equal(mock.state.postedWithMode.at(-1).text, "第二问")
+
+    // TokenKeeper 并发换票去重
+    const keeper = new TokenKeeper(SITES.cn, mock.overrides)
+    const auth = { refresh: "better-auth.session_token=mock_cn_session", uid: "u_dedupe" }
+    const beforeCount = mock.state.tokenRequests.length
+    const [t1, t2, t3] = await Promise.all([keeper.tokenFor(auth), keeper.tokenFor(auth), keeper.tokenFor(auth)])
+    assert.equal(t1.token, t2.token)
+    assert.equal(t2.token, t3.token)
+    assert.equal(mock.state.tokenRequests.length - beforeCount, 1)
+  } finally {
+    await mock.close()
+  }
+
+  // 429 透传 Retry-After
+  const limited = await startMockToday({ siteKey: "global", rateLimitRetryAfter: "42" })
+  try {
+    const res = await chatFetch({
+      site: SITES.global,
+      overrides: limited.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-6-luna", stream: false, messages: [{ role: "user", content: "hi" }] }),
+      },
+      token: "jwt-429",
+      deviceId: "web_429",
+      accountKey: "acct-429",
+    })
+    assert.equal(res.status, 429)
+    assert.equal(res.headers.get("retry-after"), "42")
+  } finally {
+    await limited.close()
   }
 })

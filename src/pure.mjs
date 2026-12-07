@@ -77,8 +77,20 @@ function contentToText(content) {
   return out
 }
 
-/** OpenAI messages → 单条 Today 文本（优先最后一条 user，无 user 时拍平） */
-export function promptFromMessages(messages, { maxBytes = 1_000_000 } = {}) {
+/** 从 OpenAI messages 中提取 system / developer 指令 */
+export function systemPromptFromMessages(messages) {
+  const list = Array.isArray(messages) ? messages : []
+  const parts = []
+  for (const m of list) {
+    if (m?.role !== "system" && m?.role !== "developer") continue
+    const t = contentToText(m.content).trim()
+    if (t) parts.push(t)
+  }
+  return parts.join("\n\n").trim()
+}
+
+/** OpenAI messages → 单条 Today 文本（优先最后一条 user，首轮可附带 system 指令，无 user 时拍平） */
+export function promptFromMessages(messages, { maxBytes = 1_000_000, includeSystem = false } = {}) {
   const list = Array.isArray(messages) ? messages : []
   let picked = ""
   for (let i = list.length - 1; i >= 0; i--) {
@@ -97,6 +109,9 @@ export function promptFromMessages(messages, { maxBytes = 1_000_000 } = {}) {
       if (t) flat.push(`${m?.role ?? "user"}: ${t}`)
     }
     picked = flat.join("\n\n").trim()
+  } else if (includeSystem) {
+    const sys = systemPromptFromMessages(list)
+    if (sys) picked = `${sys}\n\n${picked}`
   }
   return truncate(picked, maxBytes)
 }
@@ -317,13 +332,15 @@ export function chunkFrame({ id, model, created, delta, finishReason = null, usa
 
 export const SSE_DONE = "data: [DONE]\n\n"
 
-export function completionFrame({ id, model, created, text, usage }) {
+export function completionFrame({ id, model, created, text, reasoning = "", usage }) {
+  const message = { role: "assistant", content: text }
+  if (reasoning) message.reasoning_content = reasoning
   return {
     id,
     object: "chat.completion",
     created,
     model,
-    choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
+    choices: [{ index: 0, message, finish_reason: "stop" }],
     usage,
   }
 }
@@ -344,6 +361,7 @@ export function buildModelRow({
   npm = NPM,
   contextWindow = 200_000,
   attachments = true,
+  reasoning = true,
 }) {
   return {
     id,
@@ -355,7 +373,7 @@ export function buildModelRow({
     modalities: { input: attachments ? ["text", "image"] : ["text"], output: ["text"] },
     capabilities: {
       temperature: false,
-      reasoning: false,
+      reasoning: Boolean(reasoning),
       toolcall: false,
       attachment: Boolean(attachments),
       input: { text: true, image: Boolean(attachments), audio: false, video: false, pdf: false },
@@ -365,7 +383,10 @@ export function buildModelRow({
 }
 
 /** 未登录 / 拉目录失败时的站点兜底静态模型表 */
-export function staticModels(site = SITES.cn, { npm = NPM, contextWindow = 200_000, attachments = true } = {}) {
+export function staticModels(
+  site = SITES.cn,
+  { npm = NPM, contextWindow = 200_000, attachments = true, reasoning = true } = {},
+) {
   const s = site ?? SITES.cn
   const id = s.fallbackModelId || "today"
   const name = s.fallbackModelName || `${s.name}（账号当前档位）`
@@ -377,6 +398,7 @@ export function staticModels(site = SITES.cn, { npm = NPM, contextWindow = 200_0
       npm,
       contextWindow,
       attachments,
+      reasoning,
     }),
   }
 }

@@ -8,7 +8,7 @@
 //   4. 调 resolveCredential 校验换票成功后自动关闭浏览器并清理临时目录。
 
 import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -232,14 +232,20 @@ function sleep(ms, signal) {
 /**
  * 打开独立 Chrome / Edge 窗口并轮询登录态，直到拿到目标站点会话 Cookie 并换票成功。
  */
-export async function launchBrowserSession(site = SITES.cn, { overrides, spawnImpl = spawn, findBrowserImpl = findBrowser } = {}) {
+export async function launchBrowserSession(
+  site = SITES.cn,
+  { overrides, spawnImpl = spawn, findBrowserImpl = findBrowser, env = process.env } = {},
+) {
   const s = resolveSite(site, overrides)
   const browser = findBrowserImpl()
   if (!browser) {
     throw new Error("未找到 Chrome / Edge / Chromium 浏览器；可设置环境变量 TODAY_BROWSER，或改用验证码 / 粘贴 Cookie 登录")
   }
   const port = await freePort()
-  const profileDir = mkdtempSync(join(tmpdir(), `magpie-today-${s.key}-`))
+  const customProfileRoot = String(env?.TODAY_BROWSER_PROFILE ?? "").trim()
+  const ephemeral = !customProfileRoot
+  const profileDir = ephemeral ? mkdtempSync(join(tmpdir(), `magpie-today-${s.key}-`)) : join(customProfileRoot, s.key)
+  if (!ephemeral) mkdirSync(profileDir, { recursive: true })
   const loginUrl = `${s.webBase}/login`
   const child = spawnImpl(browser, browserArgs(profileDir, port, loginUrl), {
     stdio: "ignore",
@@ -279,10 +285,12 @@ export async function launchBrowserSession(site = SITES.cn, { overrides, spawnIm
       }
       await waitForExit(child, 1000)
     }
-    try {
-      rmSync(profileDir, { recursive: true, force: true })
-    } catch {
-      // Windows 上浏览器进程刚退时文件句柄可能延迟释放，忽略清理失败
+    if (ephemeral) {
+      try {
+        rmSync(profileDir, { recursive: true, force: true })
+      } catch {
+        // Windows 上浏览器进程刚退时文件句柄可能延迟释放，忽略清理失败
+      }
     }
   }
 

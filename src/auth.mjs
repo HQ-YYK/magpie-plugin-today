@@ -135,6 +135,7 @@ export class TokenKeeper {
     this.site = site
     this.overrides = overrides
     this.byAccount = new Map()
+    this.inflight = new Map()
   }
 
   async ensureDevice(value) {
@@ -190,24 +191,32 @@ export class TokenKeeper {
 
     const cookie = auth?.refresh || ""
     if (cookie) {
-      try {
-        const exchanged = await exchangeToken(cookie, { site: this.site, overrides: this.overrides })
-        const value = {
-          token: exchanged.token,
-          expires: exchanged.expires,
-          deviceId: auth?.deviceId || deviceIdFor(`${this.site.key}:${auth?.uid || key}`),
-          mainConversationId: auth?.mainConversationId || "",
-          account: auth?.uid || "",
+      const pending = this.inflight.get(key)
+      if (pending) return pending
+      const run = (async () => {
+        try {
+          const exchanged = await exchangeToken(cookie, { site: this.site, overrides: this.overrides })
+          const value = {
+            token: exchanged.token,
+            expires: exchanged.expires,
+            deviceId: auth?.deviceId || deviceIdFor(`${this.site.key}:${auth?.uid || key}`),
+            mainConversationId: auth?.mainConversationId || "",
+            account: auth?.uid || "",
+          }
+          value.clientMachineId = auth?.deviceId || value.deviceId
+          this.byAccount.set(key, value)
+          await this.ensureDevice(value)
+          await this.fillConversation(value)
+          return value
+        } catch (error) {
+          if (hit && hit.token) return hit
+          throw error
+        } finally {
+          if (this.inflight.get(key) === run) this.inflight.delete(key)
         }
-        value.clientMachineId = auth?.deviceId || value.deviceId
-        this.byAccount.set(key, value)
-        await this.ensureDevice(value)
-        await this.fillConversation(value)
-        return value
-      } catch (error) {
-        if (hit && hit.token) return hit
-        throw error
-      }
+      })()
+      this.inflight.set(key, run)
+      return run
     }
 
     if (auth?.access && (auth?.expires ?? 0) - now > 120_000) {

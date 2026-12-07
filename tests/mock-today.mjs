@@ -18,6 +18,8 @@ export async function startMockToday({
   postDelayMs = 0,
   pollFailStatus = 0,
   replyState = "completed",
+  thinkingText = "",
+  rateLimitRetryAfter = "",
 } = {}) {
   const isGlobal = siteKey === "global"
   const state = {
@@ -328,6 +330,14 @@ export async function startMockToday({
     }
 
     if (req.method === "POST" && url.pathname === "/v1/messages") {
+      if (rateLimitRetryAfter) {
+        res.writeHead(429, {
+          "content-type": "application/json",
+          "retry-after": String(rateLimitRetryAfter),
+        })
+        res.end(JSON.stringify({ success: false, code: "rate_limited", message: "Too Many Requests" }))
+        return
+      }
       const clientMessageId = body?.clientMessageId
       if (!Array.isArray(body?.body?.parts) || !clientMessageId) {
         return json(400, { code: "invalid_request", message: "bad canonical body" })
@@ -374,6 +384,10 @@ export async function startMockToday({
 
       const assistantId = `a_${randomUUID()}`
       const fullText = replyText.join("")
+      const finalParts = [
+        ...(thinkingText ? [{ messageType: "turn", content: { text: [thinkingText], presentation: "thinking" } }] : []),
+        { messageType: "turn", content: { text: [fullText] } },
+      ]
       const finalMsg = {
         id: assistantId,
         conversationId,
@@ -384,7 +398,7 @@ export async function startMockToday({
         isFinal: true,
         originClientMessageId: clientMessageId,
         ...(replyState === "failed" ? { error: "upstream generation failed" } : {}),
-        body: { parts: [{ messageType: "turn", content: { text: [fullText] } }] },
+        body: { parts: finalParts },
       }
       state.history.push(finalMsg)
 
@@ -411,7 +425,14 @@ export async function startMockToday({
                     ...finalMsg,
                     state: isLast ? replyState : "in_progress",
                     isFinal: isLast,
-                    body: { parts: [{ messageType: "turn", content: { text: acc } }] },
+                    body: {
+                      parts: [
+                        ...(thinkingText
+                          ? [{ messageType: "turn", content: { text: [thinkingText], presentation: "thinking" } }]
+                          : []),
+                        { messageType: "turn", content: { text: acc } },
+                      ],
+                    },
                   },
                 },
               },

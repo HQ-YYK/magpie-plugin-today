@@ -233,6 +233,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
   const settings = {
     isolation: options?.isolation === "main" ? "main" : "task",
     attachments: options?.attachments !== false,
+    reasoning: options?.reasoning !== false,
     contextWindow: Number(options?.contextWindow) > 0 ? Math.floor(Number(options.contextWindow)) : 200_000,
   }
 
@@ -247,7 +248,12 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
   const tokens = new TokenKeeper(s, options?.overrides)
 
   const fallbackModels = () =>
-    staticModels(s, { npm: NPM, contextWindow: settings.contextWindow, attachments: settings.attachments })
+    staticModels(s, {
+      npm: NPM,
+      contextWindow: settings.contextWindow,
+      attachments: settings.attachments,
+      reasoning: settings.reasoning,
+    })
 
   return {
     config: async (cfg) => {
@@ -326,6 +332,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
               mainConversationId: current.mainConversationId || "",
               isolation: settings.isolation,
               attachments: settings.attachments,
+              reasoning: settings.reasoning,
               log,
             })
 
@@ -398,6 +405,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
               npm: NPM,
               contextWindow: settings.contextWindow,
               attachments: settings.attachments,
+              reasoning: settings.reasoning,
             })
           }
           log(

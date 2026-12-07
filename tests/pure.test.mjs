@@ -4,6 +4,7 @@ import { test } from "node:test"
 import {
   attachmentsOf,
   bodyForPrompt,
+  completionFrame,
   cookieFromSetCookies,
   deltaOf,
   deviceIdFor,
@@ -15,6 +16,7 @@ import {
   normalizeCookieInput,
   promptFromMessages,
   staticModels,
+  systemPromptFromMessages,
   textOfMessage,
   truncate,
 } from "../src/pure.mjs"
@@ -92,10 +94,17 @@ test("OpenAI messages 提取最后一条 user 文本与图片附件（仅接受 
     },
   ]
   assert.equal(promptFromMessages(messages), "看图")
+  assert.equal(promptFromMessages(messages, { includeSystem: true }), "sys\n\n看图")
+  assert.equal(systemPromptFromMessages(messages), "sys")
   const imgs = attachmentsOf(messages[2].content)
   assert.equal(imgs.length, 1)
   assert.equal(imgs[0].kind, "data")
   assert.equal(imgs[0].mimeType, "image/png")
+
+  const fWith = completionFrame({ id: "1", model: "m", created: 1, text: "ans", reasoning: "thought" })
+  assert.equal(fWith.choices[0].message.reasoning_content, "thought")
+  const fWithout = completionFrame({ id: "1", model: "m", created: 1, text: "ans" })
+  assert.equal("reasoning_content" in fWithout.choices[0].message, false)
 })
 
 test("转义字节截断：留头 60% 尾 40%，切在完整码点上", () => {

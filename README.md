@@ -64,8 +64,9 @@ magpie plugin options today-global '{"isolation":"task","attachments":true,"cont
 
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `isolation` | `"task"` | `"task"` 为每 session 独立任务会话；`"main"` 共用账号主会话 |
-| `attachments` | `true` | 是否上传 `image_url` 附件并声明图片输入能力 |
+| `isolation` | `"task"` | `"task"` 为每 session 独立任务会话（首轮自动带入 `system` 指令）；`"main"` 共用账号主会话 |
+| `attachments` | `true` | 是否上传 `data:image/*` 附件并声明图片输入能力 |
+| `reasoning` | `true` | 是否将 Today 思考过程透传为标准 `reasoning_content`（流式与非流式均支持） |
 | `contextWindow` | `200000` | 声明给 agent 的上下文窗口（Today 单条消息硬限 1 MiB） |
 
 ## 开发与测试
@@ -75,9 +76,10 @@ npm test       # 离线单元 + 契约 + 双端端到端测试
 npm run probe  # 对 todayai.cn 与 today.ai 真 API 探测端点与验证码字段语义（无需账号）
 ```
 
-环境变量覆盖（调试/代理）：
+环境变量覆盖（调试/代理/浏览器）：
 - 国内站：`TODAY_CN_API_BASE`、`TODAY_CN_WEB_BASE`、`TODAY_CN_AUTH_BASE`（兼容旧名 `TODAY_*`）
 - 国际站：`TODAY_GLOBAL_API_BASE`、`TODAY_GLOBAL_WEB_BASE`、`TODAY_GLOBAL_AUTH_BASE`
+- 浏览器：`TODAY_BROWSER`（指定 Chrome/Edge 可执行路径）、`TODAY_BROWSER_PROFILE`（可选专属隔离配置目录，默认留空使用用完即删的临时目录）
 
 ## 致谢
 

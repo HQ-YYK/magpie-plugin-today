@@ -32,12 +32,13 @@ import {
 import { cookieFromSetCookies, jwtExpiryMs } from "./pure.mjs"
 
 export class TodayApiError extends Error {
-  constructor(message, { status = 0, code = "", phase = "" } = {}) {
+  constructor(message, { status = 0, code = "", phase = "", retryAfter = "" } = {}) {
     super(message)
     this.name = "TodayApiError"
     this.status = status
     this.code = code
     this.phase = phase
+    if (retryAfter) this.retryAfter = retryAfter
   }
 }
 
@@ -98,14 +99,17 @@ async function requestJson(
     throw new TodayApiError(`${phase || method} 请求失败：${error?.message ?? error}`, { phase })
   }
   const payload = await readJson(response)
+  const retryAfter = response.headers?.get?.("retry-after") || ""
   if (!response.ok) {
     const err = envelopeError(payload, response.status)
     err.phase = phase
+    if (retryAfter) err.retryAfter = retryAfter
     throw err
   }
   if (payload && payload.success === false) {
     const err = envelopeError(payload, response.status)
     err.phase = phase
+    if (retryAfter) err.retryAfter = retryAfter
     throw err
   }
   return payload

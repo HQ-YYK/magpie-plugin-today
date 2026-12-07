@@ -24,6 +24,7 @@ import {
   truncate,
 } from "./pure.mjs"
 import { isFresh, loadAccountCatalog, optionEntryForModel, rememberOptions } from "./catalog.mjs"
+import { conversationOf } from "./sessions.mjs"
 import { DONE, ERROR, streamReply, TEXT } from "./stream.mjs"
 
 export const CODES = Object.freeze({
@@ -135,6 +136,7 @@ export async function chatFetch({
   mainConversationId = "",
   isolation = "task",
   attachments = true,
+  reasoning = true,
   log = () => {},
 }) {
   const s = resolveSite(site, overrides)
@@ -173,7 +175,15 @@ export async function chatFetch({
   const callerSignal = request?.signal ?? init?.signal ?? null
   const signal = callerSignal ? anySignal([callerSignal, controller.signal], controller) : controller.signal
 
-  const prompt = truncate(promptFromMessages(messages, { maxBytes: PROMPT_MAX_BYTES }), PROMPT_MAX_BYTES)
+  const acct = accountKey || deviceId
+  const reqHeaders = request ? request.headers : new Headers(init?.headers ?? {})
+  const sessionKey = String(reqHeaders.get("x-today-session") ?? "").slice(0, 128)
+  const isFirstTurn = isolation === "main" || !sessionKey || !conversationOf(acct, sessionKey, s.id)
+
+  const prompt = truncate(
+    promptFromMessages(messages, { maxBytes: PROMPT_MAX_BYTES, includeSystem: isFirstTurn }),
+    PROMPT_MAX_BYTES,
+  )
   const images = attachments ? attachmentsOf(lastUserContent(messages)) : []
   if (!prompt.trim() && images.length === 0) {
     clearTimeout(timer)
@@ -198,7 +208,6 @@ export async function chatFetch({
     })
   }
 
-  const acct = accountKey || deviceId
   const scope = `${s.id}\n${acct}`
 
   try {
@@ -213,8 +222,6 @@ export async function chatFetch({
   const created = Math.floor(Date.now() / 1000)
   const id = `chatcmpl-${randomUUID().replaceAll("-", "").slice(0, 24)}`
 
-  const reqHeaders = request ? request.headers : new Headers(init?.headers ?? {})
-  const sessionKey = String(reqHeaders.get("x-today-session") ?? "").slice(0, 128)
   const iterator = streamReply({
     site: s,
     token,
@@ -235,16 +242,23 @@ export async function chatFetch({
   if (!wantStream) {
     try {
       let text = ""
+      let thinkingText = ""
       for await (const event of iterator) {
-        if (event.type === TEXT && !event.kind) text += event.text
+        if (event.type === TEXT) {
+          if (event.kind === "thinking") {
+            if (reasoning) thinkingText += event.text
+          } else {
+            text += event.text
+          }
+        }
         if (event.type === ERROR) return upstreamError(event.error, s.name)
       }
       const usage = {
         prompt_tokens: estimateTokens(prompt),
-        completion_tokens: estimateTokens(text),
-        total_tokens: estimateTokens(prompt) + estimateTokens(text),
+        completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
+        total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
       }
-      return json(200, completionFrame({ id, model, created, text, usage }))
+      return json(200, completionFrame({ id, model, created, text, reasoning: thinkingText, usage }))
     } catch (error) {
       return upstreamError(error, s.name)
     } finally {
@@ -281,6 +295,7 @@ export async function chatFetch({
       }
       push(chunkFrame({ id, model, created, delta: { role: "assistant", content: "" } }))
       let text = ""
+      let thinkingText = ""
       let finished = false
       const handle = (event) => {
         if (event?.type === "notice") {
@@ -288,7 +303,11 @@ export async function chatFetch({
           return true
         }
         if (event?.type === TEXT) {
-          if (event.kind === "thinking") return true
+          if (event.kind === "thinking") {
+            if (!reasoning) return true
+            thinkingText += event.text
+            return push(chunkFrame({ id, model, created, delta: { reasoning_content: event.text } }))
+          }
           text += event.text
           return push(chunkFrame({ id, model, created, delta: { content: event.text } }))
         }
@@ -323,8 +342,8 @@ export async function chatFetch({
                 delta: {},
                 usage: {
                   prompt_tokens: estimateTokens(prompt),
-                  completion_tokens: estimateTokens(text),
-                  total_tokens: estimateTokens(prompt) + estimateTokens(text),
+                  completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
+                  total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
                 },
               }),
             )
@@ -456,20 +475,25 @@ function authExpired(error, siteName) {
 }
 
 function upstreamError(error, siteName) {
+  const extraHeaders = error?.retryAfter ? { "retry-after": String(error.retryAfter) } : {}
   if (error?.keepSession && Number(error?.status) === 403) {
-    return json(403, {
-      error: {
-        message: String(error?.message ?? "当前账号无权使用所选模型"),
-        type: "upstream_error",
-        code: CODES.invalidRequest,
-        status: 403,
+    return json(
+      403,
+      {
+        error: {
+          message: String(error?.message ?? "当前账号无权使用所选模型"),
+          type: "upstream_error",
+          code: CODES.invalidRequest,
+          status: 403,
+        },
       },
-    })
+      extraHeaders,
+    )
   }
   if (isAuthFailure(error)) return authExpired(error, siteName)
   const message = String(error?.message ?? error)
   const { status, code } = classifyError(error)
-  return json(status, { error: { message, type: "upstream_error", code, status } })
+  return json(status, { error: { message, type: "upstream_error", code, status } }, extraHeaders)
 }
 
 function anySignal(signals, controller) {
