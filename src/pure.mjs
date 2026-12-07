@@ -101,7 +101,7 @@ export function promptFromMessages(messages, { maxBytes = 1_000_000 } = {}) {
   return truncate(picked, maxBytes)
 }
 
-/** 从 OpenAI content 中提取待上传图片（data URL 或 http(s) URL） */
+/** 从 OpenAI content 中提取待上传图片（仅接受 data:image/*;base64 URL，不拉取任何远程/本地 HTTP 地址以杜绝 SSRF） */
 export function attachmentsOf(content, { max = 4 } = {}) {
   const out = []
   if (!Array.isArray(content)) return out
@@ -115,12 +115,10 @@ export function attachmentsOf(content, { max = 4 } = {}) {
       if (comma < 0) continue
       const header = url.slice(5, comma)
       if (!header.includes("base64")) continue
-      const mimeType = header.split(";")[0] || "image/png"
+      const mimeType = header.split(";")[0].trim().toLowerCase()
       if (!mimeType.startsWith("image/")) continue
       out.push({ kind: "data", mimeType, base64: url.slice(comma + 1) })
-      continue
     }
-    if (/^https?:\/\//i.test(url)) out.push({ kind: "url", url })
   }
   return out
 }

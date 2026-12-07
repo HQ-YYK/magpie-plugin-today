@@ -76,7 +76,7 @@ test("回复归属与完成判定", () => {
   assert.equal(isMessageDone({ state: "in_progress" }), false)
 })
 
-test("OpenAI messages 提取最后一条 user 文本与图片附件", () => {
+test("OpenAI messages 提取最后一条 user 文本与图片附件（仅接受 data:image/*，拒绝 http/内网/非图片）", () => {
   const messages = [
     { role: "system", content: "sys" },
     { role: "user", content: "first" },
@@ -86,14 +86,16 @@ test("OpenAI messages 提取最后一条 user 文本与图片附件", () => {
         { type: "text", text: "看图" },
         { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
         { type: "image_url", image_url: { url: "https://example.com/a.jpg" } },
+        { type: "image_url", image_url: { url: "http://127.0.0.1:3425/secret" } },
+        { type: "image_url", image_url: { url: "data:text/plain;base64,aGVsbG8=" } },
       ],
     },
   ]
   assert.equal(promptFromMessages(messages), "看图")
   const imgs = attachmentsOf(messages[2].content)
-  assert.equal(imgs.length, 2)
+  assert.equal(imgs.length, 1)
   assert.equal(imgs[0].kind, "data")
-  assert.equal(imgs[1].kind, "url")
+  assert.equal(imgs[0].mimeType, "image/png")
 })
 
 test("转义字节截断：留头 60% 尾 40%，切在完整码点上", () => {

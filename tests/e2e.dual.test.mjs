@@ -1,6 +1,7 @@
 // 双端端到端测试：WS 推流、轮询兜底、A→B→A 切档修复、双端并发隔离、会话隔离、图片上传、401 过期
 
 import assert from "node:assert/strict"
+import { createServer } from "node:http"
 import { after, before, test } from "node:test"
 
 import { createTodayPlugin } from "../index.mjs"
@@ -365,5 +366,53 @@ test("会话隔离与图片上传", async () => {
     assert.equal(mock.state.appended.at(-1).conversationId, "conv_task_cn_1")
   } finally {
     await mock.close()
+  }
+})
+
+test("SSRF 防护：http(s)/127.0.0.1 图片 URL 绝不发起拉取或上传", async () => {
+  let honeypotHits = 0
+  const honeypot = createServer((_req, res) => {
+    honeypotHits += 1
+    res.writeHead(200, { "content-type": "image/png", connection: "close" })
+    res.end("secret-local-data")
+  })
+  await new Promise((resolve) => honeypot.listen(0, "127.0.0.1", resolve))
+  const { port } = honeypot.address()
+
+  const mock = await startMockToday({ siteKey: "global", withWebSocket: true, replyText: ["ok"] })
+  try {
+    const res = await chatFetch({
+      site: SITES.global,
+      overrides: mock.overrides,
+      input: "http://local/v1/chat/completions",
+      init: {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "gpt-6-luna",
+          stream: false,
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "check" },
+                { type: "image_url", image_url: { url: `http://127.0.0.1:${port}/secret` } },
+                { type: "image_url", image_url: { url: "https://example.com/pic.png" } },
+              ],
+            },
+          ],
+        }),
+      },
+      token: "jwt-ssrf",
+      deviceId: "web_ssrf",
+      accountKey: "acct-ssrf",
+    })
+    assert.equal(res.status, 200)
+    assert.equal(honeypotHits, 0, "绝不能向 127.0.0.1 发起任何拉取请求")
+    assert.equal(mock.state.uploads.length, 0, "远程/本地 URL 不得触发上传")
+  } finally {
+    await mock.close()
+    honeypot.closeAllConnections?.()
+    await new Promise((resolve) => honeypot.close(resolve))
   }
 })

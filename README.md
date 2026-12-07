@@ -16,11 +16,11 @@
 - **双端浏览器一键登录**：调用本机 Chrome / Edge 独立临时窗口完成官方登录，通过 CDP `Storage.getCookies` 自动提取 HttpOnly 会话 Cookie（国际站可直接点 Google / Apple 登录，无需手抠 Cookie），完成后自动关闭窗口并清理临时目录（可用 `TODAY_BROWSER` 指定浏览器路径）；
 - **双端原生验证码登录**：国内站支持手机号短信验证码（`code` 字段）；国际站支持邮箱验证码（`email-otp`，`otp` 字段），同时两端均支持 Cookie 自动续期与 Bearer；
 - **按会话任务隔离（默认开启）**：每个 magpie session 映射独立的 Today task conversation，避免污染主会话（可用 `isolation: "main"` 关闭）；
-- **图片附件上传**：自动上传 `image_url`（data URL / http(s)）至 `/v1/files` 并写入 canonical `uploadedFile`；
+- **图片附件上传**：仅接受 `data:image/*;base64,...` 数据 URL 上传至 `/v1/files` 并写入 canonical `uploadedFile`（不拉取任何远程或局域网 HTTP URL，彻底杜绝 SSRF）；
 - **实时模型目录与可靠切档（v2 + v1 双协议兼容）**：优先从 `/v1/model-services/catalog` 与 `/v1/model-services/selection` 拉取账号全部官方及自定义模型（自动兼容国际站 `today.ai` v2 目录，不可用时无缝回退 `/v1/pricing/status`）；按账号持锁串行完成「切档 `PUT` → 发消息 `POST`」，消除同账号并发请求不同模型时的串模竞态，且服务端拒绝切档时直接报错，不静默回退到错误模型；
 - **双端合规导出**：按 `magpie-community/plugins` 规范拆分 `opencode.mjs`（OpenCode 1.x / magpie）与 `opencode2.mjs`（OpenCode 2.x）。
 
-> 注意：本插件为非官方适配。若同时启用了 `magpie-providers-hub` 的 `hub-today` / `hub-today-intl`，两端共用同一 Today 账号套餐额度池。
+> 注意：本插件为**非官方，风险自负**（模拟桌面客户端身份接入）。若同时启用了 `magpie-providers-hub` 的 `hub-today` / `hub-today-intl`，两端共用同一 Today 账号套餐额度池。
 
 ## 安全与隐私说明
 

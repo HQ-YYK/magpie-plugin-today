@@ -368,17 +368,10 @@ function lastUserContent(messages) {
 async function buildAttachmentParts({ site, token, deviceId, images, signal }) {
   const parts = []
   for (const image of images) {
-    let data = null
-    let mimeType = image.mimeType ?? "image/png"
-    if (image.kind === "data") {
-      data = Buffer.from(image.base64, "base64")
-    } else {
-      const response = await fetch(image.url, { signal, redirect: "follow" })
-      if (!response.ok) throw new TodayApiError(`下载附件失败：HTTP ${response.status}`, { phase: "upload" })
-      const type = (response.headers.get("content-type") ?? "").split(";")[0].trim()
-      if (type.startsWith("image/")) mimeType = type
-      data = Buffer.from(await response.arrayBuffer())
-    }
+    if (image?.kind !== "data") continue
+    const mimeType = String(image.mimeType ?? "").trim().toLowerCase()
+    if (!mimeType.startsWith("image/")) continue
+    const data = Buffer.from(String(image.base64 ?? ""), "base64")
     if (!data || data.length === 0) continue
     if (data.length > 20 * 1024 * 1024) throw new TodayApiError("附件超过 20 MB", { phase: "upload" })
     const file = await uploadFile({
