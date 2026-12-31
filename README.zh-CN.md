@@ -71,7 +71,7 @@ flowchart LR
 | **思考透传与首轮 `system`** | 将 Today 思考过程透传为标准 `reasoning_content`（流式与非流式均支持），并在每个新建任务会话首轮自动保留 `system` / `developer` 指令。 |
 | **按会话任务隔离** | 默认每个 magpie session 映射独立的 Today task conversation，不污染主会话，也绝不调用 `message-deletions` 抹除历史记录。 |
 | **图片附件（防 SSRF）** | 仅接受 `data:image/*;base64,...` 数据 URL 上传至 `/v1/files`，拒绝拉取任何远程或局域网 HTTP 地址。 |
-| **额度面板与限流透传** | 完整映射套餐额度与重置窗口，上游 `429` 自动透传 `Retry-After`，`TokenKeeper` 并发换票自动去重。 |
+| **额度面板与限流透传** | 完整映射套餐额度与重置窗口：月度「用量」窗口带 `resetsAt`，`复杂任务 / 定时任务 / 每日简报 / 记忆更新 / 云电脑` 是同一套餐额度的消耗分类，按 `aside` 明细展示；`/v1/pricing/resets` 的重置卡（手动重置机会）按当前 `items + totalCount` 形状计数并列出真实到期时间（`2199-12-31` 哨兵不算）；只有 `subscriptionState` 为 `active/trialing/renewing` 才报 `renew: auto`，`none`/取消/过期报 `off`。上游 `429` 自动透传 `Retry-After`，`TokenKeeper` 并发换票自动去重。 |
 
 ## 支持平台与宿主
 

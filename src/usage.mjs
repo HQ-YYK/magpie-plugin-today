@@ -18,20 +18,52 @@ export async function readUsage({ site = SITES.cn, overrides, token, deviceId, s
   let resets
   try {
     const r = await fetchPricingResets({ site, overrides, token, deviceId, signal })
-    if (r && Number(r.remaining ?? r.count ?? NaN) >= 0) {
-      resets = { count: Number(r.remaining ?? r.count) }
-    }
+    resets = resetsFromPayload(r)
   } catch {
     resets = undefined
   }
+  const renew = renewFromStatus(status)
 
   return {
     plan,
     until,
-    renew: /cancel/i.test(String(status?.subscriptionState ?? "")) ? "off" : "auto",
+    ...(renew ? { renew } : {}),
     windows,
     ...(resets ? { resets } : {}),
   }
+}
+
+// 续订结论只看 subscriptionState：只有确实在续订的订阅才报 auto；
+// none（如手动发放/内部 Pro）、cancel*、expired 等都是 off。
+// 未知/缺失状态不报，免得把没有订阅的账号显示成自动续费。
+export function renewFromStatus(status) {
+  const state = String(status?.subscriptionState ?? "").trim().toLowerCase()
+  if (!state) return undefined
+  return /^(active|trialing|renewing)$/.test(state) ? "auto" : "off"
+}
+
+// /v1/pricing/resets 的当前形状是 { items: [{ resetId, expiresAt }], totalCount, paging }；
+// 旧形状是 { remaining } / { count }。重置卡是可用的手动重置机会（一次性的
+// 额度刷新资源），不是自动刷新窗口。count 取 totalCount（分页时也准）；
+// 只有全部卡片都列出且都带真实到期时间时才给 until/each，2199-12-31 这类
+// “永不过期”哨兵（实测值 2199-12-31T15:59:59Z）不算到期日。
+export function resetsFromPayload(r) {
+  if (!r || typeof r !== "object") return undefined
+  const items = Array.isArray(r.items) ? r.items : []
+  const n = Number(r.totalCount ?? r.remaining ?? r.count ?? (Array.isArray(r.items) ? items.length : NaN))
+  if (!Number.isFinite(n) || n < 0) return undefined
+  const out = { count: n }
+  const complete = items.length === n && r?.paging?.hasMore !== true
+  const expiries = items
+    .map((item) => Date.parse(String(item?.expiresAt ?? "").trim()))
+    .filter((t) => Number.isFinite(t) && t < Date.UTC(2100, 0, 1))
+    .map((t) => new Date(t).toISOString())
+    .sort()
+  if (complete && n > 0 && expiries.length === n) {
+    out.until = expiries[0]
+    out.each = expiries.map((until) => ({ until }))
+  }
+  return out
 }
 
 function planLabel(status) {
