@@ -127,15 +127,37 @@ export function normalizeEmail(raw) {
   return s
 }
 
+const REFUSED_COOKIE_COOLDOWN_MS = 10 * 60_000
+
 /**
  * 进程内 Bearer 缓存（按站点隔离实例，不跨站点串用）。
  */
 export class TokenKeeper {
-  constructor(site = SITES.cn, overrides = null) {
+  constructor(site = SITES.cn, overrides = null, { refusedCooldownMs = REFUSED_COOKIE_COOLDOWN_MS } = {}) {
     this.site = site
     this.overrides = overrides
+    this.refusedCooldownMs = refusedCooldownMs
     this.byAccount = new Map()
     this.inflight = new Map()
+    /** cookie 字符串 → { until, error }：已明确 401 拒绝的旧 Cookie 冷却期内不再重复轰炸 /api/token */
+    this.refusedCookies = new Map()
+  }
+
+  async refreshCookie(cookie) {
+    const jar = String(cookie ?? "").trim()
+    if (!jar) throw new Error(`没有可用的 ${this.site.name} 凭据`)
+    const refused = this.refusedCookies.get(jar)
+    if (refused && Date.now() < refused.until) throw refused.error
+    try {
+      const exchanged = await exchangeToken(jar, { site: this.site, overrides: this.overrides })
+      this.refusedCookies.delete(jar)
+      return exchanged
+    } catch (error) {
+      if (isAuthFailure(error)) {
+        this.refusedCookies.set(jar, { until: Date.now() + this.refusedCooldownMs, error })
+      }
+      throw error
+    }
   }
 
   async ensureDevice(value) {
@@ -195,7 +217,7 @@ export class TokenKeeper {
       if (pending) return pending
       const run = (async () => {
         try {
-          const exchanged = await exchangeToken(cookie, { site: this.site, overrides: this.overrides })
+          const exchanged = await this.refreshCookie(cookie)
           const value = {
             token: exchanged.token,
             expires: exchanged.expires,

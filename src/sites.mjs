@@ -20,6 +20,8 @@ export const APP_VERSION = "2.0.0"
 
 export const CLIENT_PLATFORM = "web"
 
+export const USER_AGENT = `TodayDesktop/${APP_VERSION} (${CLIENT_PLATFORM})`
+
 /**
  * 与 web 客户端对齐的能力声明。
  * 注意：基础能力不含 pricing.model_options.v2 —— 保持 /v1/pricing/status 返回 v1 兼容目录作为兜底；

@@ -28,6 +28,7 @@ import {
   MODEL_SERVICES_CAPABILITIES,
   resolveSite,
   SITES,
+  USER_AGENT,
 } from "./sites.mjs"
 import { cookieFromSetCookies, jwtExpiryMs } from "./pure.mjs"
 
@@ -80,7 +81,7 @@ function clientHeaders(site, token, deviceId, { json = false, capabilities = CLI
     "x-client-platform": CLIENT_PLATFORM,
     "x-device-id": deviceId,
     "x-timezone": site.timezone || "Asia/Shanghai",
-    "user-agent": `TodayDesktop/1.24.0 (${CLIENT_PLATFORM})`,
+    "user-agent": USER_AGENT,
   }
   if (token) h.authorization = `Bearer ${token}`
   if (json) h["content-type"] = "application/json"
@@ -228,7 +229,7 @@ export async function sendPhoneOtp(phoneNumber, { site = SITES.cn, overrides, si
         "content-type": "application/json",
         origin: s.webBase,
         referer: `${s.webBase}/login`,
-        "user-agent": `TodayDesktop/1.24.0 (${CLIENT_PLATFORM})`,
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify({ phoneNumber }),
       signal,
@@ -265,7 +266,7 @@ export async function verifyPhoneOtp(phoneNumber, code, { site = SITES.cn, overr
         "content-type": "application/json",
         origin: s.webBase,
         referer: `${s.webBase}/login`,
-        "user-agent": `TodayDesktop/1.24.0 (${CLIENT_PLATFORM})`,
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify({ phoneNumber, code: String(code ?? "").trim() }),
       signal,
@@ -309,7 +310,7 @@ export async function sendEmailOtp(email, { site = SITES.global, overrides, sign
         "content-type": "application/json",
         origin: s.webBase,
         referer: `${s.webBase}/login`,
-        "user-agent": `TodayDesktop/1.24.0 (${CLIENT_PLATFORM})`,
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify({ email, type: "sign-in" }),
       signal,
@@ -344,7 +345,7 @@ export async function verifyEmailOtp(email, otp, { site = SITES.global, override
         "content-type": "application/json",
         origin: s.webBase,
         referer: `${s.webBase}/login`,
-        "user-agent": `TodayDesktop/1.24.0 (${CLIENT_PLATFORM})`,
+        "user-agent": USER_AGENT,
       },
       body: JSON.stringify({ email, otp: String(otp ?? "").trim() }),
       signal,

@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **OpenCode 2.x compatibility**: Synced `opencode2.mjs` with the latest upstream adapter so `chat.headers` (`x-today-session`) and model variant settings reach requests on OpenCode 2.x.
 
 ### Changed
+- Aligned `User-Agent` (`TodayDesktop/2.0.0 (web)`) with `APP_VERSION` (`2.0.0`) across all endpoints and added a 10-minute cooldown in `TokenKeeper` for already-refused session cookies to avoid hammering `/api/token`.
 - Synced `CLIENT_CAPABILITIES` with the latest Today AI web client capabilities while keeping `pricing.model_options.v2` isolated to `/v1/model-services/*`.
 
 ## [0.4.0] - 2026-12-07

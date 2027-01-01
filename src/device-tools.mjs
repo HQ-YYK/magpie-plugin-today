@@ -10,7 +10,7 @@
 //   ⑤ Agent 回传 role:"tool" → WS 回传 invocation.result → 同一条 run 继续输出
 
 import { createHash } from "node:crypto"
-import { APP_VERSION, CLIENT_PLATFORM, resolveSite, SITES } from "./sites.mjs"
+import { APP_VERSION, CLIENT_PLATFORM, resolveSite, SITES, USER_AGENT } from "./sites.mjs"
 import { deviceIdFor } from "./pure.mjs"
 
 const CONNECTOR_CLIENT_TYPE = "linux-connector"
@@ -51,7 +51,7 @@ function connectorHeaders(site, token, deviceId) {
     "x-client-platform": CLIENT_PLATFORM,
     "x-device-id": deviceId,
     "x-timezone": site.timezone || "Asia/Shanghai",
-    "user-agent": `TodayDesktop/1.24.0 (${CLIENT_PLATFORM})`,
+    "user-agent": USER_AGENT,
     authorization: `Bearer ${token}`,
   }
 }

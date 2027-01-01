@@ -7,7 +7,7 @@
 // 入口文件 opencode.mjs 只重导出这两个插件工厂（满足 OpenCode 1.x 与 scripts/check.mjs）；
 // opencode2.mjs 适配 OpenCode 2.x（exports["."]）。
 
-import { APP_VERSION, resolveSite, SITES } from "./src/sites.mjs"
+import { APP_VERSION, resolveSite, SITES, USER_AGENT } from "./src/sites.mjs"
 import { chatFetch } from "./src/chat.mjs"
 import {
   classifyCredential,
@@ -18,7 +18,7 @@ import {
   resolveCredential,
   TokenKeeper,
 } from "./src/auth.mjs"
-import { exchangeToken, isAuthFailure } from "./src/http.mjs"
+import { isAuthFailure } from "./src/http.mjs"
 import { launchBrowserSession, waitForBrowserLogin } from "./src/browser.mjs"
 import { buildModelRow, staticModels } from "./src/pure.mjs"
 import { loadAccountCatalog, rememberOptions } from "./src/catalog.mjs"
@@ -285,7 +285,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
       async refresh(auth) {
         if (!auth?.refresh) return undefined
         try {
-          const exchanged = await exchangeToken(auth.refresh, { site: s, overrides: options?.overrides })
+          const exchanged = await tokens.refreshCookie(auth.refresh)
           return { access: exchanged.token, expires: exchanged.expires }
         } catch (error) {
           if (isAuthFailure(error)) {
@@ -311,7 +311,7 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
           baseURL: `${s.apiBase}/plugin`,
           apiKey: "today-account",
           headers: {
-            "user-agent": `TodayDesktop/1.24.0 (web)`,
+            "user-agent": USER_AGENT,
             "x-app-version": APP_VERSION,
           },
 

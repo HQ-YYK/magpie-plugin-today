@@ -3,6 +3,9 @@ import { test } from "node:test"
 
 import { chatFetch, classifyError, CODES } from "../src/chat.mjs"
 import { isAuthFailure, isBare401, TodayApiError } from "../src/http.mjs"
+import { TokenKeeper } from "../src/auth.mjs"
+import { SITES } from "../src/sites.mjs"
+import { startMockToday } from "./mock-today.mjs"
 
 test("错误码词表与 ERROR-CODES §3 对齐", () => {
   assert.deepEqual(Object.values(CODES).sort(), [
@@ -73,4 +76,17 @@ test("裸 401（空响应体、HTML 网关页、无原因 JSON）不判为登录
 
   const realErr = new TodayApiError("Unauthorized", { status: 401, code: "auth.unauthorized" })
   assert.equal(isAuthFailure(realErr), true)
+})
+
+test("TokenKeeper 对已明确 401 拒绝的 Cookie 冷却期内不再重复请求 /api/token", async () => {
+  const mock = await startMockToday({ siteKey: "global", failAuth: true })
+  try {
+    const keeper = new TokenKeeper(SITES.global, mock.overrides, { refusedCooldownMs: 60_000 })
+    await assert.rejects(() => keeper.refreshCookie("better-auth.session_token=dead"), /会话 cookie 已失效/)
+    const afterFirst = mock.state.tokenRequests.length
+    await assert.rejects(() => keeper.refreshCookie("better-auth.session_token=dead"), /会话 cookie 已失效/)
+    assert.equal(mock.state.tokenRequests.length, afterFirst, "冷却期内不应再次请求上游 /api/token")
+  } finally {
+    await mock.close()
+  }
 })
