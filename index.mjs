@@ -31,10 +31,10 @@ function buildAuthMethods(site, { overrides, log, browserDeps }) {
   const s = resolveSite(site, overrides)
   const methods = []
 
-  // ① 浏览器一键登录（支持 Google / Apple / 邮箱 / 手机，无需手动复制 Cookie）
+  // ① 浏览器一键登录（国内站直开登录页；国际站直拉 Google OAuth，绕开网页端 WebExtendedAPI 限制）
   methods.push({
     type: "oauth",
-    label: `浏览器一键登录（${s.short} ${s.host}）`,
+    label: s.key === "global" ? `浏览器一键登录（Google · 国际站 ${s.host}）` : `浏览器一键登录（${s.short} ${s.host}）`,
     async authorize(_inputs, { signal } = {}) {
       const launch = browserDeps?.launchBrowserSession ?? launchBrowserSession
       const waitLogin = browserDeps?.waitForBrowserLogin ?? waitForBrowserLogin
@@ -50,7 +50,9 @@ function buildAuthMethods(site, { overrides, log, browserDeps }) {
         url: "",
         instructions: launchError
           ? `${launchError}\n请改用下方的「验证码登录」或「粘贴 Cookie 登录」。`
-          : `已在弹出的独立浏览器窗口打开 ${s.webBase}/login，完成登录（${s.key === "global" ? "Google / Apple / 邮箱均可" : "手机号登录"}）后窗口会自动关闭并完成授权。`,
+          : s.key === "global"
+            ? "已在弹出的独立浏览器窗口打开 Google 授权登录页，完成授权后窗口会自动关闭并完成登录（若 Google 页面受限，请改用下方「邮箱验证码登录」）。"
+            : `已在弹出的独立浏览器窗口打开 ${s.webBase}/login，完成手机号登录后窗口会自动关闭并完成授权。`,
         method: "auto",
         opened: Boolean(session),
         async callback(_code, { signal: callbackSignal } = {}) {

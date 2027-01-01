@@ -229,12 +229,122 @@ function sleep(ms, signal) {
   })
 }
 
+/** 解析单个 Set-Cookie 头为 CDP Storage.setCookies 参数对象 */
+export function parseSetCookieForCdp(raw, fallbackHost = "") {
+  if (typeof raw !== "string" || !raw.trim()) return null
+  const parts = raw.split(";").map((p) => p.trim()).filter(Boolean)
+  if (parts.length === 0) return null
+  const eq = parts[0].indexOf("=")
+  if (eq <= 0) return null
+  const name = parts[0].slice(0, eq).trim()
+  const value = parts[0].slice(eq + 1).trim()
+  if (!name) return null
+  const cookie = { name, value, path: "/" }
+  let hasDomain = false
+  for (const attr of parts.slice(1)) {
+    const i = attr.indexOf("=")
+    const k = (i >= 0 ? attr.slice(0, i) : attr).trim().toLowerCase()
+    const v = i >= 0 ? attr.slice(i + 1).trim() : ""
+    if (k === "domain" && v) {
+      cookie.domain = v
+      hasDomain = true
+    } else if (k === "path" && v) {
+      cookie.path = v
+    } else if (k === "secure") {
+      cookie.secure = true
+    } else if (k === "httponly") {
+      cookie.httpOnly = true
+    } else if (k === "samesite" && v) {
+      const s = v.toLowerCase()
+      if (s === "lax") cookie.sameSite = "Lax"
+      else if (s === "strict") cookie.sameSite = "Strict"
+      else if (s === "none") cookie.sameSite = "None"
+    } else if (k === "max-age" && v) {
+      const sec = Number(v)
+      if (Number.isFinite(sec) && sec > 0) cookie.expires = Math.floor(Date.now() / 1000) + sec
+    }
+  }
+  if (!hasDomain && fallbackHost) cookie.domain = fallbackHost
+  return cookie
+}
+
+/**
+ * 国际站 today.ai/login 新版网页把 Google 登录按钮绑定到了桌面壳 window.WebExtendedAPI，
+ * 纯浏览器直接点会报「该功能当前不可用」。改为直接调用 auth.today.ai/api/auth/sign-in/social
+ * 拿到 OAuth 跳转地址和 PKCE state cookie，种进隔离浏览器后直接打开 Google 授权页。
+ */
+export async function startSocialOAuth({
+  site = SITES.global,
+  overrides,
+  provider = "google",
+  fetchImpl = fetch,
+  signal,
+} = {}) {
+  const s = resolveSite(site, overrides)
+  const response = await fetchImpl(`${s.authBase}/api/auth/sign-in/social`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      origin: s.webBase,
+      referer: `${s.webBase}/login`,
+    },
+    body: JSON.stringify({ provider, callbackURL: s.webBase }),
+    signal,
+  })
+  if (!response.ok) throw new Error(`拉起 ${provider} 登录失败：HTTP ${response.status}`)
+  const payload = await response.json().catch(() => null)
+  const url = typeof payload?.url === "string" ? payload.url : ""
+  if (!url) throw new Error(`${provider} 登录响应缺少授权地址`)
+  const rawCookies =
+    typeof response.headers?.getSetCookie === "function"
+      ? response.headers.getSetCookie()
+      : response.headers?.get?.("set-cookie")
+        ? [response.headers.get("set-cookie")]
+        : []
+  const cookies = rawCookies.map((raw) => parseSetCookieForCdp(raw, `.${s.host}`)).filter(Boolean)
+  return { url, cookies }
+}
+
+async function waitForCdpReady(port, { timeoutMs = 10_000, fetchImpl = fetch } = {}) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const wsUrl = await readBrowserWsUrl(port, fetchImpl)
+    if (wsUrl) return wsUrl
+    await sleep(250)
+  }
+  return ""
+}
+
+async function seedCookiesAndNavigate(port, { cookies, url, fetchImpl = fetch, WebSocketImpl = globalThis.WebSocket }) {
+  const browserWs = await waitForCdpReady(port, { fetchImpl })
+  if (!browserWs) return false
+  if (Array.isArray(cookies) && cookies.length > 0) {
+    await cdpCall(browserWs, "Storage.setCookies", { cookies }, { WebSocketImpl })
+  }
+  const listRes = await fetchImpl(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })
+  if (!listRes.ok) return false
+  const targets = await listRes.json()
+  const page = Array.isArray(targets) ? targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl) : null
+  if (!page) return false
+  await cdpCall(page.webSocketDebuggerUrl, "Page.navigate", { url }, { WebSocketImpl })
+  return true
+}
+
 /**
  * 打开独立 Chrome / Edge 窗口并轮询登录态，直到拿到目标站点会话 Cookie 并换票成功。
  */
 export async function launchBrowserSession(
   site = SITES.cn,
-  { overrides, spawnImpl = spawn, findBrowserImpl = findBrowser, env = process.env } = {},
+  {
+    overrides,
+    spawnImpl = spawn,
+    findBrowserImpl = findBrowser,
+    fetchImpl = fetch,
+    WebSocketImpl = globalThis.WebSocket,
+    socialProvider = "",
+    env = process.env,
+  } = {},
 ) {
   const s = resolveSite(site, overrides)
   const browser = findBrowserImpl()
@@ -246,8 +356,20 @@ export async function launchBrowserSession(
   const ephemeral = !customProfileRoot
   const profileDir = ephemeral ? mkdtempSync(join(tmpdir(), `magpie-today-${s.key}-`)) : join(customProfileRoot, s.key)
   if (!ephemeral) mkdirSync(profileDir, { recursive: true })
-  const loginUrl = `${s.webBase}/login`
-  const child = spawnImpl(browser, browserArgs(profileDir, port, loginUrl), {
+
+  let oauth = null
+  const provider = socialProvider || (s.key === "global" ? "google" : "")
+  if (provider) {
+    try {
+      oauth = await startSocialOAuth({ site: s, overrides, provider, fetchImpl })
+    } catch {
+      oauth = null
+    }
+  }
+
+  const loginUrl = oauth ? oauth.url : `${s.webBase}/login`
+  const initialUrl = oauth ? "about:blank" : loginUrl
+  const child = spawnImpl(browser, browserArgs(profileDir, port, initialUrl), {
     stdio: "ignore",
     detached: false,
   })
@@ -291,6 +413,20 @@ export async function launchBrowserSession(
       } catch {
         // Windows 上浏览器进程刚退时文件句柄可能延迟释放，忽略清理失败
       }
+    }
+  }
+
+  if (oauth) {
+    const ok = await seedCookiesAndNavigate(port, {
+      cookies: oauth.cookies,
+      url: oauth.url,
+      fetchImpl,
+      WebSocketImpl,
+    }).catch(() => false)
+    if (!ok) {
+      await seedCookiesAndNavigate(port, { cookies: [], url: `${s.webBase}/login`, fetchImpl, WebSocketImpl }).catch(
+        () => {},
+      )
     }
   }
 

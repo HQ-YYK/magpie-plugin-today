@@ -11,7 +11,9 @@ import {
   domainMatchesSite,
   extractSessionCookieFromCdp,
   findBrowser,
+  parseSetCookieForCdp,
   readCookiesViaCdp,
+  startSocialOAuth,
   waitForBrowserLogin,
 } from "../src/browser.mjs"
 import { SITES } from "../src/sites.mjs"
@@ -228,4 +230,36 @@ test("浏览器登录首次换票遇短暂失败后，冷却后会自动重试�
   } finally {
     await cdp.close()
   }
+})
+
+test("parseSetCookieForCdp 正确解析 Set-Cookie，startSocialOAuth 提取 Google OAuth 链接与 state cookie", async () => {
+  const c = parseSetCookieForCdp(
+    "__Secure-better-auth.state=abc.def; Max-Age=300; Domain=.today.ai; Path=/; HttpOnly; Secure; SameSite=Lax",
+  )
+  assert.equal(c.name, "__Secure-better-auth.state")
+  assert.equal(c.value, "abc.def")
+  assert.equal(c.domain, ".today.ai")
+  assert.equal(c.httpOnly, true)
+  assert.equal(c.secure, true)
+  assert.equal(c.sameSite, "Lax")
+  assert.ok(c.expires > Math.floor(Date.now() / 1000))
+
+  const oauth = await startSocialOAuth({
+    site: SITES.global,
+    fetchImpl: async (url, init) => {
+      assert.equal(url, "https://auth.today.ai/api/auth/sign-in/social")
+      assert.equal(init.method, "POST")
+      assert.deepEqual(JSON.parse(init.body), { provider: "google", callbackURL: "https://today.ai" })
+      return new Response(JSON.stringify({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=xyz" }), {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "set-cookie": "__Secure-better-auth.state=xyz; Max-Age=300; Domain=.today.ai; Path=/; HttpOnly; Secure; SameSite=Lax",
+        },
+      })
+    },
+  })
+  assert.equal(oauth.url, "https://accounts.google.com/o/oauth2/v2/auth?state=xyz")
+  assert.equal(oauth.cookies.length, 1)
+  assert.equal(oauth.cookies[0].name, "__Secure-better-auth.state")
 })

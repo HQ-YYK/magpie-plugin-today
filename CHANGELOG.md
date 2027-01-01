@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [0.4.2] - 2027-01-01
 
 ### Fixed
+- **International (`today-global`) one-click Google sign-in**: `today.ai/login` migrated its web buttons to desktop-only `window.WebExtendedAPI.account.signInWithOAuth`, causing standalone browsers to show "This feature is currently unavailable". One-click sign-in for `today-global` now calls `POST auth.today.ai/api/auth/sign-in/social` directly, seeds the returned PKCE state cookie via CDP `Storage.setCookies`, and navigates straight to Google OAuth.
 - **Browser one-click sign-in retry bug**: `waitForBrowserLogin` previously blacklisted a cookie permanently on its first failed exchange (e.g., transient TLS reset or mid-redirect cookie), causing a 5-minute timeout. It now retries after a short cooldown and surfaces the last exchange error if it still times out.
 - **Bare 401 session preservation**: Inspired by `workbuddy` `0.2.104`, empty/HTML/codeless 401 responses and transient token-exchange network failures no longer mark a healthy sign-in as `x-magpie-sign-in: expired` (`x-magpie-sign-in: kept` is returned instead).
 - **OpenCode 2.x compatibility**: Synced `opencode2.mjs` with the latest upstream adapter so `chat.headers` (`x-today-session`) and model variant settings reach requests on OpenCode 2.x.
