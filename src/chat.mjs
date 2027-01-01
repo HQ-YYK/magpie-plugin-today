@@ -554,6 +554,21 @@ function streamResponse({
               delta: { tool_calls: [toolCallPayload(pendingTool, true)] },
             }),
           )
+          if (includeUsage) {
+            push(
+              chunkFrame({
+                id,
+                model,
+                created,
+                delta: {},
+                usage: {
+                  prompt_tokens: estimateTokens(prompt),
+                  completion_tokens: estimateTokens(text) + estimateTokens(thinkingText),
+                  total_tokens: estimateTokens(prompt) + estimateTokens(text) + estimateTokens(thinkingText),
+                },
+              }),
+            )
+          }
           push(chunkFrame({ id, model, created, delta: {}, finishReason: "tool_calls" }))
           push(SSE_DONE)
         } else {

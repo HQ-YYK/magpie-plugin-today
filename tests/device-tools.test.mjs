@@ -4,6 +4,7 @@ import { startMockToday } from "./mock-today.mjs"
 import { TodayGlobalPlugin, TodayPlugin } from "../index.mjs"
 import { resetChatState } from "../src/chat.mjs"
 import { resetCatalog } from "../src/catalog.mjs"
+import { estimateTokens } from "../src/pure.mjs"
 import { resetSessions } from "../src/sessions.mjs"
 import {
   lastToolMessage,
@@ -139,6 +140,24 @@ test("CN streaming tool calling with thinking-before-tool and chained 2-step too
     assert.equal(tc1.id, "call_inv_1")
     assert.equal(tc1.function.name, "get_weather")
     assert.deepEqual(JSON.parse(tc1.function.arguments), { city: "Beijing" })
+    const usage1 = sse1.frames.find((f) => f.usage)
+    assert.ok(usage1, "turn 1 tool-call stream should carry a usage chunk")
+    const expectedPrompt1 = "北京天气并读 README"
+    const expectedCompletion1 = "先查一下北京天气"
+    assert.deepEqual(usage1.usage, {
+      prompt_tokens: estimateTokens(expectedPrompt1),
+      completion_tokens: estimateTokens(expectedCompletion1),
+      total_tokens: estimateTokens(expectedPrompt1) + estimateTokens(expectedCompletion1),
+    })
+    assert.ok(usage1.usage.prompt_tokens > 0, "turn 1 prompt estimate should be positive")
+    assert.ok(usage1.usage.completion_tokens > 0, "turn 1 thinking estimate should be positive")
+    assert.deepEqual(usage1.choices, [{ index: 0, delta: {}, finish_reason: null }])
+    const order1 = {
+      tool: sse1.frames.findIndex((f) => f.choices?.[0]?.delta?.tool_calls),
+      usage: sse1.frames.findIndex((f) => f.usage),
+      finish: sse1.frames.findIndex((f) => f.choices?.[0]?.finish_reason === "tool_calls"),
+    }
+    assert.ok(order1.tool < order1.usage && order1.usage < order1.finish, "usage must follow tool_calls and precede finish_reason")
     assert.equal(sse1.frames.at(-1)?.choices?.[0]?.finish_reason, "tool_calls")
     assert.equal(mock.state.toolCatalogPuts.length, 1)
 
@@ -163,6 +182,18 @@ test("CN streaming tool calling with thinking-before-tool and chained 2-step too
     const tc2 = sse2.frames.find((f) => f.choices?.[0]?.delta?.tool_calls)?.choices?.[0]?.delta?.tool_calls?.[0]
     assert.equal(tc2.id, "call_inv_2")
     assert.equal(tc2.function.name, "read_file")
+    const usage2 = sse2.frames.find((f) => f.usage)
+    assert.ok(usage2, "resumed tool-call stream should carry a usage chunk")
+    // Resume turns currently use prompt: "" and this fixture emits no text/thinking
+    // before the second tool call, so both estimates are zero (pre-existing limit).
+    assert.deepEqual(usage2.usage, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 })
+    assert.equal(usage2.usage.total_tokens, usage2.usage.prompt_tokens + usage2.usage.completion_tokens)
+    const order2 = {
+      tool: sse2.frames.findIndex((f) => f.choices?.[0]?.delta?.tool_calls),
+      usage: sse2.frames.findIndex((f) => f.usage),
+      finish: sse2.frames.findIndex((f) => f.choices?.[0]?.finish_reason === "tool_calls"),
+    }
+    assert.ok(order2.tool < order2.usage && order2.usage < order2.finish, "usage must follow tool_calls and precede finish_reason")
     assert.equal(sse2.frames.at(-1)?.choices?.[0]?.finish_reason, "tool_calls")
 
     // Turn 3: return tool #2 result -> receives final assistant answer
@@ -187,10 +218,63 @@ test("CN streaming tool calling with thinking-before-tool and chained 2-step too
     assert.equal(sse3.done, true)
     const finalText = sse3.frames.map((f) => f.choices?.[0]?.delta?.content ?? "").join("")
     assert.equal(finalText, "工具结果：晴 22C | # Hello")
+    const usage3 = sse3.frames.find((f) => f.usage)
+    assert.ok(usage3, "final non-tool stream should keep its usage chunk")
+    assert.equal(usage3.usage.total_tokens, usage3.usage.prompt_tokens + usage3.usage.completion_tokens)
+    assert.ok(usage3.usage.completion_tokens > 0, "final answer estimate should be positive")
     assert.equal(sse3.frames.at(-1)?.choices?.[0]?.finish_reason, "stop")
     assert.equal(mock.state.wsConnections, 1, "整个 2 步工具链应复用同一条 WebSocket")
     assert.equal(mock.state.invocationAcks.length, 2)
     assert.equal(mock.state.invocationResults.length, 2)
+  } finally {
+    await mock.close()
+  }
+})
+
+test("CN streaming tool calling omits usage when include_usage is false", async () => {
+  resetChatState()
+  resetCatalog()
+  resetSessions()
+  const mock = await startMockToday({
+    siteKey: "cn",
+    toolCallScript: [
+      {
+        invocationId: "inv_no_usage",
+        capabilityId: "get_weather",
+        args: { city: "Shanghai" },
+        thinkingBefore: "先查一下上海天气",
+      },
+    ],
+  })
+  try {
+    const plugin = await TodayPlugin({}, { overrides: mock.overrides, toolSyncDelayMs: 0 })
+    const auth = {
+      type: "oauth",
+      access: "mock-jwt-cn",
+      refresh: "better-auth.session_token=mock_cn_session",
+      expires: Date.now() + 3600_000,
+      uid: "user_cn",
+    }
+    const loaded = await plugin.auth.loader(async () => auth)
+    const res = await loaded.fetch(`${mock.base}/plugin/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "deepseek-v4.1-flash",
+        stream: true,
+        stream_options: { include_usage: false },
+        tools: SAMPLE_TOOLS,
+        messages: [{ role: "user", content: "查一下上海天气" }],
+      }),
+    })
+    assert.equal(res.status, 200)
+    const sse = parseSse(await res.text())
+    assert.equal(sse.done, true)
+    assert.equal(sse.frames.some((f) => f.usage !== undefined), false, "include_usage:false must suppress the usage chunk")
+    const toolFrames = sse.frames.filter((f) => f.choices?.[0]?.delta?.tool_calls)
+    assert.equal(toolFrames.length, 1)
+    assert.equal(toolFrames[0].choices[0].delta.tool_calls[0].id, "call_inv_no_usage")
+    assert.equal(sse.frames.at(-1)?.choices?.[0]?.finish_reason, "tool_calls")
   } finally {
     await mock.close()
   }
