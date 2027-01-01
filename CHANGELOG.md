@@ -4,6 +4,12 @@ All notable changes to `magpie-plugin-today` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] - 2027-01-02
+
+### Fixed
+- **Streamed tool-call usage reporting** (#1, thanks `@bandaoworld`): emit a `usage` SSE chunk before `finish_reason: "tool_calls"` when `stream_options.include_usage` is enabled.
+- **Reset-card payload & subscription renew mapping** (#1, thanks `@bandaoworld`): parse `/v1/pricing/resets` in its current `{ items, totalCount, paging }` shape (keeping backwards compatibility with `{ remaining }` / `{ count }` and ignoring the `2199-12-31` never-expires sentinel), and report `renew: "auto"` only for `active` / `trialing` / `renewing` subscriptions.
+
 ## [0.4.2] - 2027-01-01
 
 ### Fixed
