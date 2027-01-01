@@ -19,7 +19,8 @@
 
 <br>
 
-> **非官方，风险自负。** 通过模拟桌面客户端协议接入 Today AI。若同时启用了 `magpie-providers-hub` 的 `hub-today` / `hub-today-intl`，两端共用同一 Today 账号额度池。
+> [!WARNING]
+> **非官方插件，存在限流与封号风险（`BANNED_USER`），风险自负。** 本插件通过模拟 Today AI 客户端协议接入，上游协议与风控策略随时可能变更，自动化或高并发调用可能违反服务条款。实测国际站（`today.ai`）免费号在共享代理 IP、频繁切换节点或高频并发场景下较易触发封号。仅供个人自用，建议使用备用号、固定单一干净网络节点并控制使用频率，请勿用于批量或滥用场景。若同时启用了 `magpie-providers-hub` 的 `hub-today` / `hub-today-intl`，两端共用同一 Today 账号额度池。
 
 ## 快速开始
 

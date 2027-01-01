@@ -19,7 +19,8 @@ and dual-site native tool calling (`tool_calls`) — with zero runtime dependenc
 
 <br>
 
-> **Unofficial, at your own risk.** Connects to Today AI using desktop-client protocols. If you also use `hub-today` / `hub-today-intl` from `magpie-providers-hub`, both share the same Today account quota pool.
+> [!WARNING]
+> **Unofficial — account suspension / ban risk (`BANNED_USER`).** This plugin connects to Today AI via unofficial desktop/web client protocols and may violate Today AI's Terms of Service. Automated or high-concurrency usage, frequent proxy IP switching, or free international (`today.ai`) accounts carry a real risk of rate-limiting or permanent account ban. For personal use only — use a secondary account if concerned, keep a stable IP, and do not use for bulk/abusive traffic. If you also enable `hub-today` / `hub-today-intl` in `magpie-providers-hub`, both share the same Today account quota pool.
 
 ## Quick start
 
