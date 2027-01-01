@@ -453,6 +453,7 @@ export async function waitForBrowserLogin({
   pollMs = POLL_MS,
   retryCooldownMs = 3_000,
   signal,
+  log = () => {},
   fetchImpl = fetch,
   WebSocketImpl = globalThis.WebSocket,
   resolveCredentialImpl = resolveCredential,
@@ -462,6 +463,7 @@ export async function waitForBrowserLogin({
   let lastFailedCookie = ""
   let lastFailedAt = 0
   let lastResolveError = ""
+  let lastCookieNamesSig = ""
 
   while (Date.now() < deadline && isActive()) {
     if (signal?.aborted) {
@@ -469,6 +471,17 @@ export async function waitForBrowserLogin({
     }
     try {
       const cookies = await readCookiesViaCdp(port, { fetchImpl, WebSocketImpl })
+      if (Array.isArray(cookies)) {
+        const siteCookieNames = cookies
+          .filter((c) => c && domainMatchesSite(c.domain, s.host))
+          .map((c) => `${c.domain}:${c.name}`)
+          .sort()
+          .join(",")
+        if (siteCookieNames && siteCookieNames !== lastCookieNamesSig) {
+          lastCookieNamesSig = siteCookieNames
+          log(`浏览器检测到 ${s.host} Cookie 名称：${siteCookieNames}`, "debug")
+        }
+      }
       const cookieHeader = extractSessionCookieFromCdp(cookies, s.host)
       const cooledDown = cookieHeader !== lastFailedCookie || Date.now() - lastFailedAt >= retryCooldownMs
       if (cookieHeader && cooledDown) {
@@ -479,6 +492,7 @@ export async function waitForBrowserLogin({
           lastFailedCookie = cookieHeader
           lastFailedAt = Date.now()
           lastResolveError = String(error?.message ?? error)
+          log(`浏览器换票重试中：${lastResolveError}`, "warning")
         }
       }
     } catch {

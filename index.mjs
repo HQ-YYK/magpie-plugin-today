@@ -65,6 +65,7 @@ function buildAuthMethods(site, { overrides, log, browserDeps }) {
               isActive: session.isActive,
               getSpawnError: session.getSpawnError,
               signal: callbackSignal ?? signal,
+              log,
             })
             log(`浏览器登录成功：${account.accountId}`)
             return { type: "success", ...account }
