@@ -315,6 +315,7 @@ export async function waitForBrowserLogin({
   getSpawnError = () => "",
   timeoutMs = LOGIN_TIMEOUT_MS,
   pollMs = POLL_MS,
+  retryCooldownMs = 3_000,
   signal,
   fetchImpl = fetch,
   WebSocketImpl = globalThis.WebSocket,
@@ -323,6 +324,8 @@ export async function waitForBrowserLogin({
   const s = resolveSite(site, overrides)
   const deadline = Date.now() + timeoutMs
   let lastFailedCookie = ""
+  let lastFailedAt = 0
+  let lastResolveError = ""
 
   while (Date.now() < deadline && isActive()) {
     if (signal?.aborted) {
@@ -331,12 +334,15 @@ export async function waitForBrowserLogin({
     try {
       const cookies = await readCookiesViaCdp(port, { fetchImpl, WebSocketImpl })
       const cookieHeader = extractSessionCookieFromCdp(cookies, s.host)
-      if (cookieHeader && cookieHeader !== lastFailedCookie) {
+      const cooledDown = cookieHeader !== lastFailedCookie || Date.now() - lastFailedAt >= retryCooldownMs
+      if (cookieHeader && cooledDown) {
         try {
           return await resolveCredentialImpl(cookieHeader, { site: s, overrides, signal })
-        } catch {
-          // 登录跳转中途可能短暂拿到未激活 cookie，稍后重试
+        } catch (error) {
+          // 登录跳转中途或短暂网络抖动可能失败，冷却后自动重试而不永久拉黑该 cookie
           lastFailedCookie = cookieHeader
+          lastFailedAt = Date.now()
+          lastResolveError = String(error?.message ?? error)
         }
       }
     } catch {
@@ -349,5 +355,6 @@ export async function waitForBrowserLogin({
   if (spawnErr) throw new Error(`浏览器启动失败：${spawnErr}`)
   if (signal?.aborted) throw new Error("浏览器登录已取消")
   if (!isActive()) throw new Error("浏览器窗口在登录完成前已关闭")
-  throw new Error("浏览器登录超时（5 分钟内未检测到登录会话）")
+  const detail = lastResolveError ? `（最后一次换票失败：${lastResolveError}）` : ""
+  throw new Error(`浏览器登录超时（5 分钟内未检测到登录会话）${detail}`)
 }

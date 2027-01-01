@@ -26,10 +26,12 @@ export const CLIENT_PLATFORM = "web"
  * 调用 /v1/model-services/* 时单独附带 pricing.model_options.v2（见 MODEL_SERVICES_CAPABILITIES）。
  */
 export const CLIENT_CAPABILITIES =
-  "chat.automation_card.v1,chat.brief_card.v1,chat.browser.v1,chat.connector_automation_card.v1," +
-  "chat.connector_auth_card.v1,chat.follow_up_recommendations.v1,chat.qa_single_select.immediate.v1," +
-  "chat.qa_cardflow_single.v1,chat.message_reactions.unicode.v1,connectors.account_management.v1," +
-  "pricing.cn_usage_locked_recovery.v1"
+  "chat.automation_card.v1,chat.brief_card.v1,chat.browser.v1,chat.compliance_notice.v1," +
+  "chat.connector_automation_card.v1,chat.connector_auth_card.v1,chat.external_app_card.v3," +
+  "chat.follow_up_recommendations.v1,chat.message_actions.v1,chat.message_reactions.unicode.v1," +
+  "chat.qa_single_select.immediate.v1,chat.qa_cardflow_single.v1,chat.space_card.v1," +
+  "chat.typing_activity.v1,chat.vault_form.v2,connectors.account_management.v1," +
+  "pricing.cn_usage_locked_recovery.v1,pricing.pro_plus.v1,pricing.usage_breakdown_tags.v1"
 
 /** /v1/model-services/* 端点使用的能力声明（含 pricing.model_options.v2） */
 export const MODEL_SERVICES_CAPABILITIES = `${CLIENT_CAPABILITIES},pricing.model_options.v2`

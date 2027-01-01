@@ -32,19 +32,40 @@ import {
 import { cookieFromSetCookies, jwtExpiryMs } from "./pure.mjs"
 
 export class TodayApiError extends Error {
-  constructor(message, { status = 0, code = "", phase = "", retryAfter = "" } = {}) {
+  constructor(message, { status = 0, code = "", phase = "", retryAfter = "", bareAuth = false } = {}) {
     super(message)
     this.name = "TodayApiError"
     this.status = status
     this.code = code
     this.phase = phase
     if (retryAfter) this.retryAfter = retryAfter
+    if (bareAuth) this.bareAuth = true
   }
 }
 
-/** 401/403 说明登录态失效 —— 上层据此把账号标成 expired */
+/**
+ * 判断 401 响应是否为「裸 401」（空响应体、HTML 网关/CDN 报错页、或不含任何明确鉴权原因）。
+ * 参考 workbuddy 0.2.104：裸 401 不应误把有效账号标成 expired 踢下线。
+ */
+export function isBare401(status, payload) {
+  if (Number(status) !== 401) return false
+  if (payload == null) return true
+  if (typeof payload === "object" && typeof payload.rawText === "string") {
+    const raw = payload.rawText.trim()
+    if (!raw || /^<!doctype\s+html|^<html\b/i.test(raw)) return true
+    return !/unauthorized|invalid[_ ]?token|token[_ ]?expired|session[_ ]?expired|missing or invalid authorization|login required|未登录/i.test(raw)
+  }
+  const code = String(payload?.code ?? payload?.error?.code ?? "").trim()
+  const msg = String(payload?.message ?? payload?.error?.message ?? (typeof payload?.error === "string" ? payload.error : "")).trim()
+  if (code) return false
+  if (!msg) return true
+  return !/unauthorized|invalid[_ ]?token|token[_ ]?expired|session[_ ]?expired|missing or invalid authorization|login required|未登录/i.test(msg)
+}
+
+/** 401/403 说明登录态失效 —— 上层据此把账号标成 expired（裸 401 与 keepSession 除外） */
 export function isAuthFailure(error) {
   if (!error) return false
+  if (error.bareAuth === true || error.keepSession === true) return false
   if (error.status === 401 || error.status === 403) return true
   const m = String(error.message ?? "")
   return /unauthorized|401|invalid token|token expired|login required|未登录/i.test(m)
@@ -104,6 +125,7 @@ async function requestJson(
     const err = envelopeError(payload, response.status)
     err.phase = phase
     if (retryAfter) err.retryAfter = retryAfter
+    if (isBare401(response.status, payload)) err.bareAuth = true
     throw err
   }
   if (payload && payload.success === false) {
@@ -168,7 +190,11 @@ export async function exchangeToken(cookie, { site = SITES.cn, overrides, signal
     }
     const payload = await readJson(response)
     if (response.status === 401 || response.status === 403) {
-      last = new TodayApiError("会话 cookie 已失效，请重新登录", { status: response.status, phase: "token" })
+      const bareAuth = isBare401(response.status, payload)
+      last = new TodayApiError(
+        bareAuth ? "上游返回无原因 401，暂保留当前登录态" : "会话 cookie 已失效，请重新登录",
+        { status: response.status, phase: "token", bareAuth },
+      )
       continue
     }
     if (!response.ok) {

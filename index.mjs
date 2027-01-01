@@ -318,9 +318,18 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
             try {
               current = fresh ? await tokens.tokenFor(fresh) : null
             } catch (error) {
-              return jsonError(401, String(error?.message ?? error), "session_expired", {
-                "x-magpie-sign-in": "expired",
-              })
+              if (isAuthFailure(error)) {
+                return jsonError(401, String(error?.message ?? error), "session_expired", {
+                  "x-magpie-sign-in": "expired",
+                })
+              }
+              if (error?.bareAuth) {
+                return jsonError(401, String(error?.message ?? error), "upstream_error", {
+                  "x-magpie-sign-in": "kept",
+                })
+              }
+              const status = Number(error?.status) >= 500 ? 503 : 502
+              return jsonError(status, String(error?.message ?? error), "upstream_unavailable")
             }
             if (!current?.token) {
               return jsonError(401, `${s.name} 未登录：没有可用的凭据`, "sign_in_required")
@@ -343,7 +352,8 @@ export async function createTodayPlugin(site = SITES.cn, ctx = {}, options = {})
               log,
             })
 
-            if (response.status === 401 && !response.headers.get("x-magpie-sign-in")) {
+            const signInHeader = response.headers.get("x-magpie-sign-in")
+            if (response.status === 401 && !signInHeader) {
               const headers = new Headers(response.headers)
               headers.set("x-magpie-sign-in", "expired")
               return new Response(response.body, { status: 401, headers })

@@ -705,6 +705,20 @@ function authExpired(error, siteName) {
 
 function upstreamError(error, siteName) {
   const extraHeaders = error?.retryAfter ? { "retry-after": String(error.retryAfter) } : {}
+  if (error?.bareAuth && Number(error?.status) === 401) {
+    return json(
+      401,
+      {
+        error: {
+          message: String(error?.message ?? `${siteName} 临时返回 401（保留当前登录态）`),
+          type: "upstream_error",
+          code: CODES.upstreamError,
+          status: 401,
+        },
+      },
+      { ...extraHeaders, "x-magpie-sign-in": "kept" },
+    )
+  }
   if (error?.keepSession && Number(error?.status) === 403) {
     return json(
       403,

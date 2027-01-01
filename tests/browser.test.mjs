@@ -203,3 +203,29 @@ test("浏览器窗口被提前关闭时，返回明确错误而不是死等", as
     /浏览器窗口在登录完成前已关闭/,
   )
 })
+
+test("浏览器登录首次换票遇短暂失败后，冷却后会自动重试同一 Cookie 并成功", async () => {
+  const cdp = await startFakeCdp([
+    [{ name: "__Secure-better-auth.session_token", value: "global_retry_tok", domain: ".today.ai" }],
+  ])
+  let attempts = 0
+  try {
+    const account = await waitForBrowserLogin({
+      site: SITES.global,
+      port: cdp.port,
+      pollMs: 15,
+      retryCooldownMs: 30,
+      timeoutMs: 2_000,
+      resolveCredentialImpl: async (cookieHeader) => {
+        attempts += 1
+        if (attempts === 1) throw new Error("read ECONNRESET")
+        assert.match(cookieHeader, /__Secure-better-auth\.session_token=global_retry_tok/)
+        return { accountId: "global@today.ai", access: "mock-jwt-global", refresh: cookieHeader }
+      },
+    })
+    assert.equal(attempts, 2)
+    assert.equal(account.accountId, "global@today.ai")
+  } finally {
+    await cdp.close()
+  }
+})

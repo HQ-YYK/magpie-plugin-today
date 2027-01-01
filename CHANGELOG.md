@@ -4,6 +4,16 @@ All notable changes to `magpie-plugin-today` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] - 2027-01-01
+
+### Fixed
+- **Browser one-click sign-in retry bug**: `waitForBrowserLogin` previously blacklisted a cookie permanently on its first failed exchange (e.g., transient TLS reset or mid-redirect cookie), causing a 5-minute timeout. It now retries after a short cooldown and surfaces the last exchange error if it still times out.
+- **Bare 401 session preservation**: Inspired by `workbuddy` `0.2.104`, empty/HTML/codeless 401 responses and transient token-exchange network failures no longer mark a healthy sign-in as `x-magpie-sign-in: expired` (`x-magpie-sign-in: kept` is returned instead).
+- **OpenCode 2.x compatibility**: Synced `opencode2.mjs` with the latest upstream adapter so `chat.headers` (`x-today-session`) and model variant settings reach requests on OpenCode 2.x.
+
+### Changed
+- Synced `CLIENT_CAPABILITIES` with the latest Today AI web client capabilities while keeping `pricing.model_options.v2` isolated to `/v1/model-services/*`.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added
